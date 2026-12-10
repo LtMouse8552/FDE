@@ -2,3 +2,6 @@ fastapi      # Web 框架（MVP 指定，不替换）
 uvicorn      # FastAPI 的 ASGI 运行器
 pyyaml       # 解析 config.yaml（MVP 指定配置载体）
 pandas       # 离线复算（M1 起使用）
+httpx        # GLM4 模型调用（OpenAI 兼容协议，评审要求真实调用）
+streamlit   # 演示界面（部署决策：streamlit）
+pytest       # 测试套件（tests/ 21 用例）

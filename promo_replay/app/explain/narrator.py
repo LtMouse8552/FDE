@@ -1,5 +1,31 @@
 """解释生成模块：把复算结果转为可读解释，并引用 KB 检索依据（REQ-1 复盘解释）。"""
 from app.explain.kb import retrieve  # 知识库检索（仅作解释依据）
+from app.explain.model_client import chat  # GLM4 真实模型调用（评审要求：跑通一次调用并留存日志）
+
+
+def _model_summary(cart: dict, evidence: list[dict]) -> str | None:
+    """调用 GLM4 生成自然语言解释（解释生成层）。
+
+    入参：cart——复算后购物车记录；evidence——KB 检索依据列表。
+    出参：模型生成的解释文本；模型不可用或返回空时返回 None（降级，不影响主流程）。
+    失败行为：模型调用失败由 model_client 内部留日志并返回 ok=False，此处降级为 None，
+            绝不把模型输出当放行依据（红线：仅解释辅助）。
+    """
+    codes = ", ".join(cart.get("anomalies", [])) or "无异常"  # 异常码摘要
+    kb_refs = "; ".join(e["path"] for e in evidence[:2]) or "无检索依据"  # KB 引用摘要
+    prompt = (
+        "你是促销规则复盘助手。请基于以下复算结果与知识库依据，用一到两句中文向业务人员"
+        "解释这单发生了什么、为什么需要人工关注。不要给出放行、改价或付款建议。\n"
+        f"购物车类型：{cart.get('cart_type', '未知')}\n"
+        f"异常码：{codes}\n"
+        f"复算应付：{cart.get('payable_recomputed', '未知')}\n"
+        f"KB依据：{kb_refs}"
+    )
+    r = chat([{"role": "user", "content": prompt}], purpose="explain",
+             temperature=0.2, max_tokens=200)  # 低温度保证解释稳定
+    if r["ok"] and r["content"].strip():        # 成功且有内容
+        return r["content"].strip()[:300]      # 截断防止过长
+    return None                                   # 降级：无模型输出
 
 # 异常码 → 人读说明 + 检索关键词（脱敏口径，来源 kb/conclusions）
 _ANOMALY_TEXT = {
@@ -32,7 +58,10 @@ def explain_cart(cart: dict) -> dict:
                else "复算通过，未检出异常")          # 一句话结论
     if not evidence:                               # 库中无依据
         summary += "（KB 无检索依据，仅复算数值，请人工核对）"  # 明示不足，不编造
-    return {"summary": summary, "details": details, "evidence": evidence}  # 解释结构
+    # GLM4 真实模型调用（评审要求：模型输出与 KB 依据一起写进解释，调用日志由 model_client 落盘）
+    model_note = _model_summary(cart, evidence)    # 模型生成的自然语言解释（失败降级为 None）
+    return {"summary": summary, "details": details, "evidence": evidence,
+            "model_explanation": model_note}      # 解释结构（含模型层输出）
 
 
 def explain_activity(activity: dict) -> dict:

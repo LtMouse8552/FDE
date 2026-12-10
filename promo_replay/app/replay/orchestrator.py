@@ -4,7 +4,7 @@ from pathlib import Path                           # 定位规则文件
 from app.replay.loader import load_activities      # 快照加载（去重+时间戳，f35）
 from app.replay.carts import normalize_carts, register_repair  # 归一化与修复队列（f33）
 from app.rules.engine import recompute_cart        # 复算引擎（REQ-2）
-from app.rules.manual import classify_manual       # 四类强制转人工判定（f44）
+from app.rules.manual import classify_manual, model_assist  # 四类强制转人工判定（f44）+ GLM4 分类辅助
 from app.core.audit import log_audit               # 六要素留痕（f45）
 
 
@@ -43,6 +43,9 @@ def run_replay(data_dir: str) -> dict:
             triggers = classify_manual(merged)     # 四类强制转人工判定（f44）
             merged["manual_required"] = bool(triggers)  # 标注是否强制转人工
             merged["manual_triggers"] = triggers   # 触发原因（解释与交接用）
+            assist = model_assist(merged)         # GLM4 分类辅助（仅歧义单，硬规则优先）
+            if assist:                           # 有模型建议时写入记录（仅辅助，不作放行依据）
+                merged["model_assist"] = assist   # 模型分类建议与红线声明
             done.append(merged)                    # 收集本场结果
         result["activities"].append({"activity_id": act["activity_id"], "carts": done})  # 单场结果
     return result                                  # 断言输入

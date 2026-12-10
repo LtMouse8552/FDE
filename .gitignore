@@ -4,9 +4,11 @@ __pycache__/
 .venv/
 venv/
 
-# 运行期自有库与临时产物（脱敏样例快照保留，回放库不入库）
-data/replay.db
+# 运行期自有库与临时产物（脱敏样例快照保留，回放库与模型调用日志库不入库）
+promo_replay/data/replay.db
+promo_replay/data/model_calls.db
 *.log
+.pytest_cache/
 
 # IDE
 .idea/
