@@ -14,7 +14,24 @@ promo_replay/data/model_calls.db
 .idea/
 .vscode/
 
-# 内嵌仓库与内部状态（docs 为独立 git 仓库；业务发现材料未脱敏，按红线不外推）
-docs/
+# 内部状态与备份（.atomcode/.workbuddy 为工具内部状态；docs-git-backup 含 GitHub 凭证 config，均不入库）
 .atomcode/
 .workbuddy/
+docs-git-backup-20261210/
+
+# docs 业务发现材料未脱敏，按红线不外推；白名单中的脱敏工程产物入库。
+# 注意：不能用 docs/**（父目录被忽略后 git 不再下探，否定规则全部失效），须逐目录忽略、只放开文件。
+docs/*
+!docs/docs/
+docs/docs/*
+!docs/docs/星澜电商-现状流程图.md
+!docs/docs/星澜电商-现状流程图.png
+!docs/docs/练1-成本拆解表（星澜电商-排版版）.xlsx
+!docs/docs/练2-人天估算与单价表（星澜电商-排版版）.xlsx
+!docs/issue&PR截图/
+!docs/最小MVP闭环方案.md
+!docs/智能体系统开发提示词（已填）.md
+!docs/练1-成本拆解表（星澜电商-已填）.csv
+!docs/练2-人天估算与单价表（星澜电商-已填）.csv
+!docs/项目一页纸（星澜电商-已填）.csv
+!docs/README.md
