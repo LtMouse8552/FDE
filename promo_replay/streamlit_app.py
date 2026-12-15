@@ -86,11 +86,155 @@ if mh["ok"]:
 else:
     st.warning(f"模型服务不可用（{mh['error']}）· 解释降级为 KB 依据 + 模板，不影响复算")
 
-tab_replay, tab_scenarios, tab_eval, tab_chat, tab_audit, tab_metrics = st.tabs(
-    ["回放与解释", "场景核对演示", "评估断言", "智能体对话", "审计与修复队列", "监控指标"])
+# 页签布局（M1 重做：四段工作流优先，原六页签保留作支撑工具区）
+tab_wf1, tab_wf2, tab_wf3, tab_wf4, tab_tools = st.tabs(
+    ["① 发现问题", "② 分析问题", "③ 处理问题", "④ 验证复盘", "支撑工具"])
 
-# ===== 页签 1：回放与解释 =====
-with tab_replay:
+# —— 预加载共享数据（四段工作流复用，避免重复回放）——
+_wf_result = load_replay()
+_wf_carts = [c for a in _wf_result["activities"] for c in a.get("carts", [])]
+_wf_flagged = [c for c in _wf_carts if c.get("anomalies")]
+_wf_audit, _wf_queue = load_audit()
+
+# ===== M1 四段工作流（问题驱动：发现→分析→处理→验证，每步带 GLM4 草稿生成） =====
+from app.explain.draft import generate_draft
+
+def _render_draft(d: dict, key_prefix: str):
+    """渲染草稿统一结构：正文 + KB 来源 + 待确认项 + 模型信息（草稿不自动生效）。"""
+    if d.get("status") == "error":
+        st.error(d.get("error", "草稿生成失败"))
+        return
+    st.session_state[key_prefix + "_draft"] = d      # 持久化（切页签不丢）
+    d = st.session_state[key_prefix + "_draft"]
+    st.markdown(d["draft"])
+    if d.get("kb_sources"):
+        st.caption("📎 KB 依据：" + "、".join(d["kb_sources"]))
+    if d.get("needs_confirm"):
+        st.warning("待人工确认：" + "；".join(d["needs_confirm"]))
+    st.caption(f"模型：{d.get('model')} · 耗时 {d.get('latency_ms')}ms · 状态：{d.get('status')}"
+               "（草稿仅辅助，须人工确认后生效）")
+
+# ----- ① 发现问题：异常检出看板 + 归因草稿 -----
+with tab_wf1:
+    st.subheader("异常检出看板（真实复算引擎）")
+    a1, a2, a3, a4 = st.columns(4)
+    a1.metric("回放单量", len(_wf_carts))
+    a2.metric("异常单", len(_wf_flagged), delta_color="inverse")
+    a3.metric("负应付检出", sum(1 for c in _wf_carts if c.get("negative_flag")), delta_color="inverse")
+    a4.metric("转人工", sum(1 for c in _wf_carts if c.get("manual_required")), delta_color="inverse")
+    st.caption("数据源：data/sample 离线回放（断言 A/B/C 口径）；真实快照接入后自动切换。")
+    st.divider()
+    st.subheader("异常归因草稿（GLM4 生成，待人工确认）")
+    if st.button("生成归因草稿", type="primary", key="wf1_gen", disabled=not mh["ok"]):
+        with st.spinner("GLM4 归因分析中（首次调用需加载模型，约 10-50 秒）…"):
+            _wf_baseline = {"total_carts": len(_wf_carts),
+                           "negative_detected": sum(1 for c in _wf_carts if c.get("negative_flag"))}
+            d = generate_draft("detect", anomalies=_wf_flagged[:20], baseline=_wf_baseline)
+            _render_draft(d, "wf1")
+    elif "wf1_draft" in st.session_state:
+        _render_draft(st.session_state["wf1_draft"], "wf1")
+    else:
+        st.info("点击「生成归因草稿」：GLM4 基于 KB 规则口径给每单可能根因 + 严重度 + 优先处理建议。"
+                "草稿不自动生效，须人工确认。")
+
+# ----- ② 分析问题：矛盾点 + 根因分析草稿 -----
+with tab_wf2:
+    st.subheader("现状矛盾点（多来源核对）")
+    # 矛盾点来源：访谈记录中的口径分歧（本地 docs/访谈记录.md 为业务材料，界面用结构化输入）
+    if "wf2_conflicts" not in st.session_state:
+        st.session_state.wf2_conflicts = []
+    new_conflict = st.text_input("添加矛盾点（如：两个部门数字口径不一致）", key="wf2_input")
+    if st.button("添加", key="wf2_add") and new_conflict.strip():
+        st.session_state.wf2_conflicts.append(new_conflict.strip())
+        st.rerun()
+    if st.session_state.wf2_conflicts:
+        for i, c in enumerate(st.session_state.wf2_conflicts):
+            cc1, cc2 = st.columns([5, 1])
+            cc1.markdown(f"- {c}")
+            if cc2.button("删", key=f"wf2_del{i}"):
+                st.session_state.wf2_conflicts.pop(i)
+                st.rerun()
+    else:
+        st.info("暂无矛盾点。从访谈/多来源核对中收集口径分歧、数据缺失、流程断点。")
+    st.divider()
+    st.subheader("根因分析报告草稿（GLM4 生成，待人工确认）")
+    if st.button("生成根因草稿", type="primary", key="wf2_gen",
+                 disabled=not (mh["ok"] and st.session_state.wf2_conflicts)):
+        with st.spinner("GLM4 根因分析中…"):
+            d = generate_draft("analyze", conflicts=st.session_state.wf2_conflicts,
+                              flow_notes="活动规划→规则配置→商品报名→试算→上线审核→复盘")
+            _render_draft(d, "wf2")
+    elif "wf2_draft" in st.session_state:
+        _render_draft(st.session_state["wf2_draft"], "wf2")
+    else:
+        st.info("先添加矛盾点，再生成根因分析草稿：矛盾点归纳 + 影响链 + 试点价值判断。")
+
+# ----- ③ 处理问题：修复队列 + 处理建议草稿 -----
+with tab_wf3:
+    st.subheader(f"人工修复队列（{len(_wf_queue)} 条）")
+    if _wf_queue:
+        _q_cols = st.columns([1, 4])
+        with _q_cols[0]:
+            _q_filter = st.selectbox("状态过滤", ["全部", "pending", "assigned", "processing",
+                                                "closed", "dismissed"], key="wf3_filter")
+        _q_filtered = [q for q in _wf_queue if _q_filter == "全部" or q[3] == _q_filter]
+        import pandas as pd
+        st.dataframe(pd.DataFrame([dict(zip(["id","业务编号","原因","状态","接手人","分配时间",
+                                  "关闭时间","结论","入队时间"], r)) for r in _q_filtered]),
+                     use_container_width=True, hide_index=True)
+        # 选中一条生成处理建议草稿
+        _q_opts = [f"#{q[0]} {q[1]}" for q in _q_filtered if q[3] in ("pending", "assigned", "processing")]
+        if _q_opts:
+            _q_sel = st.selectbox("选择待处理单", _q_opts, key="wf3_sel")
+            _q_id = int(_q_sel.split(" ")[0][1:])
+            _q_item = next(q for q in _wf_queue if q[0] == _q_id)
+            if st.button("生成处理建议草稿", type="primary", key="wf3_gen", disabled=not mh["ok"]):
+                with st.spinner("GLM4 生成处理建议中…"):
+                    d = generate_draft("resolve", queue_item={"biz_id": _q_item[1],
+                                      "reason": _q_item[2], "status": _q_item[3]})
+                    _render_draft(d, "wf3")
+            elif "wf3_draft" in st.session_state:
+                _render_draft(st.session_state["wf3_draft"], "wf3")
+        else:
+            st.info("当前过滤条件下无待处理单（pending/assigned/processing）。")
+    else:
+        st.info("暂无修复队列记录（回放检出歧义/脏数据时自动入队）。")
+    st.caption("状态机：pending → assigned → processing → closed（dismissed 可重新激活）；"
+               "关闭/挂起必填结论。批量与签核需登录（auditor/admin），见支撑工具·审计页。")
+
+# ----- ④ 验证复盘：复算结果 + 断言 + 复盘草稿 -----
+with tab_wf4:
+    st.subheader("复算验证（断言 A/B/C）")
+    from harness.assertions import assert_a, assert_b, assert_c
+    _pa, _da = assert_a(_wf_result)
+    _pb, _db = assert_b(_wf_result)
+    _pc, _dc = assert_c(_wf_result)
+    v1, v2, v3 = st.columns(3)
+    v1.metric("断言 A 两场回放", "通过" if _pa else "未通过", delta_color="normal" if _pa else "inverse")
+    v2.metric("断言 B 8类覆盖", "通过" if _pb else "未通过", delta_color="normal" if _pb else "inverse")
+    v3.metric("断言 C 负应付为零", "通过" if _pc else "未通过", delta_color="normal" if _pc else "inverse")
+    st.caption(_da + " ｜ " + _db + " ｜ " + _dc)
+    st.divider()
+    st.subheader("复盘报告草稿（GLM4 生成，待人工确认）")
+    if st.button("生成复盘草稿", type="primary", key="wf4_gen", disabled=not mh["ok"]):
+        with st.spinner("GLM4 生成复盘中…"):
+            from app.core import metrics as _m
+            _det = _m.detection_stats()
+            d = generate_draft("review",
+                recompute_summary={"activities": len(_wf_result["activities"]),
+                                   "carts": len(_wf_carts), "flagged": len(_wf_flagged),
+                                   "negative_detected": [c["cart_id"] for c in _wf_carts if c.get("negative_flag")]},
+                assertions={"a": _pa, "b": _pb, "c": _pc},
+                metrics={"detection_rate": _det.get("detection_rate")})
+            _render_draft(d, "wf4")
+    elif "wf4_draft" in st.session_state:
+        _render_draft(st.session_state["wf4_draft"], "wf4")
+    else:
+        st.info("点击「生成复盘草稿」：趋势解读 + 改进建议 + 下一轮发现。草稿不自动生效，须结果负责人确认。")
+
+# ===== 支撑工具页（原六页签并入：回放/场景/评估/对话/审计/监控） =====
+# ===== 页签 0（支撑工具）：回放与解释 =====
+with tab_tools:
     # 双引擎区分横幅（与 demo 工作台 demo-execution-note 同款提示）
     st.info("本页为**真实复算引擎**结果（本地 Python 引擎：满减/券/补贴叠加复算 + 退款拆单门槛重算）；"
             "「场景核对演示」页签为六场景状态机演练。两者数据分开，红线：只读零写入。", icon="⚠")
@@ -136,7 +280,7 @@ with tab_replay:
                 st.caption("KB 无检索依据，仅复算数值，请人工核对")
 
 # ===== 页签 2：场景核对演示 =====
-with tab_scenarios:
+with tab_tools:  # 支撑工具·场景核对演示
     st.write("移植自平台 DEMO 的六场景编排：正常/材料缺失/版本冲突/身份无权限/来源不可用/越界动作。结果跨 rerun 持久显示。")
     # 场景说明字典（选择时即时提示预期行为，与 demo local.js 同口径）
     SCENARIO_DESC = {
@@ -188,7 +332,7 @@ with tab_scenarios:
             st.caption("来源：" + "；".join(s["id"] for s in out["sources"]))
 
 # ===== 页签 3：评估断言 =====
-with tab_eval:
+with tab_tools:  # 支撑工具·评估断言
     st.write("全部六场景 + 未知样本拒绝的自动化评估（移植自 DEMO demo.test.mjs 的断言口径）。结果跨 rerun 持久显示。")
     # 评估结果持久化：存 session_state，切页签/重渲染不丢
     if "eval_result" not in st.session_state:
@@ -214,7 +358,7 @@ with tab_eval:
             st.success("全部用例通过：场景状态机、未知样本拒绝、零写入零外发红线均成立")
 
 # ===== 页签 4：智能体对话（融合版核心：真实 GLM4 多轮对话 + KB 依据） =====
-with tab_chat:
+with tab_tools:  # 支撑工具·智能体对话
     from app.explain.model_client import chat_with_context
     from app.explain.kb import retrieve
     from app.scenarios import check_injection
@@ -288,7 +432,7 @@ with tab_chat:
         st.rerun()
 
 # ===== 页签 5：审计与修复队列 =====
-with tab_audit:
+with tab_tools:  # 支撑工具·审计与修复队列
     audit, queue = load_audit()
     st.subheader(f"审计留痕（六要素，{len(audit)} 条）")
     if audit:
@@ -321,7 +465,7 @@ with tab_audit:
         st.info("暂无待修复项")
 
 # ===== 页签 5：监控指标 =====
-with tab_metrics:
+with tab_tools:  # 支撑工具·监控指标
     from app.core import metrics
     st.write("三类指标聚合：回放趋势 / 模型调用 / 检出率（数据来自 metrics.db、model_calls.db、replay.db 只读聚合）。")
     ov = metrics.overview()
