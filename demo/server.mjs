@@ -26,12 +26,18 @@ const VALID_RECORD = ['SCENE-ecommerce-marketing-001', ''];
 const VALID_IDENTITIES = ['operator'];
 const Q_MAXLEN = 200;
 
+// 超时配置（毫秒）：GLM4 冷启动需加载模型（实测首次 20s+），chat 给 120s；其余 30s 够用。
+// 可用环境变量覆盖：BRIDGE_TIMEOUT_MS（通用）/ BRIDGE_CHAT_TIMEOUT_MS（对话专用）。
+const TIMEOUT_MS = Number(process.env.BRIDGE_TIMEOUT_MS || 30000);
+const CHAT_TIMEOUT_MS = Number(process.env.BRIDGE_CHAT_TIMEOUT_MS || 120000);
+
 function sanitizeScenario(s) { return VALID_SCENARIOS.includes(s) ? s : 'normal'; }
 function sanitizeRecord(r) { return VALID_RECORD.includes(r) ? r : ''; }          // 非法样本号一律置空（bridge 侧会按"非本项目样本"拒绝）
 function sanitizeIdentity(i) { return VALID_IDENTITIES.includes(i) ? i : 'operator'; }
 function sanitizeQuery(q) { return (q || '').slice(0, Q_MAXLEN); }                  // 截断防超长 prompt
 
-function runBridge(args){
+function runBridge(args, timeoutMs){
+  const tmo = timeoutMs || TIMEOUT_MS;                     // 每命令独立超时（chat 更长）
   return new Promise((done)=>{
     let finished = false;
     const finish = (payload) => { if (!finished) { finished = true; done(payload); } };  // 防重复 resolve
@@ -39,8 +45,8 @@ function runBridge(args){
     let out = '', err = '';
     const timer = setTimeout(()=>{                                              // 超时强杀（SIGKILL，防止 GLM4 调用悬挂）
       try { child.kill('SIGKILL'); } catch {}
-      finish({ok:false, error:'bridge 超时（30s，已强制终止）'});
-    }, 30000);
+      finish({ok:false, error:`bridge 超时（${Math.round(tmo/1000)}s，已强制终止）`});
+    }, tmo);
     child.stdout.on('data', d=>{ out += d; });
     child.stderr.on('data', d=>{ err += d; });
     child.on('close', ()=>{
@@ -73,7 +79,7 @@ const server=http.createServer(async(req,res)=>{
       try { parsed = JSON.parse(body || '{}'); } catch { sendJson(res, 400, {ok:false, error:'请求体须为 JSON'}); return; }
       const history = Array.isArray(parsed.history) ? parsed.history.slice(-20) : [];  // 历史上限 20 条（防 token 爆炸）
       const input = typeof parsed.input === 'string' ? parsed.input.slice(0, 500) : '';  // 输入限长 500（与 bridge 同口径）
-      result = await runBridge(['chat', JSON.stringify(history), input]);
+      result = await runBridge(['chat', JSON.stringify(history), input], CHAT_TIMEOUT_MS);  // chat 用长超时（GLM4 冷启动）
     } else if (req.method !== 'GET') { sendJson(res, 405, {ok:false, error:'仅支持 GET（chat 除外）'}); return; }
     else if (url.pathname === '/api/local/health') result = await runBridge(['health']);
     else if (url.pathname === '/api/local/replay') result = await runBridge(['replay']);
