@@ -34,14 +34,18 @@ CREATE TABLE IF NOT EXISTS repair_queue (      -- 人工修复队列表：歧义
   id INTEGER PRIMARY KEY AUTOINCREMENT,        -- 自增主键
   biz_id TEXT NOT NULL,                        -- 业务编号
   reason TEXT NOT NULL,                        -- 歧义/脏数据原因说明
-  status TEXT DEFAULT 'pending',               -- pending/fixed/dismissed
-  created_at TEXT DEFAULT (datetime('now','localtime'))  -- 入队时间
+  status TEXT DEFAULT 'pending',               -- pending/assigned/processing/closed/dismissed（工作流状态机）
+  assigned_to TEXT DEFAULT '',                 -- 接手人（assigned 时写入，JWT 用户名）
+  assigned_at TEXT,                           -- 分配时间
+  closed_at TEXT,                             -- 关闭/挂起时间（终态时写入）
+  conclusion TEXT DEFAULT '',                 -- 关闭结论或挂起理由（防静默关闭）
+  created_at TEXT DEFAULT (datetime('now','localtime'))  -- 入队时间（SLA 时限起算点）
 );
 """
 
 
 def init_db(db_path: str) -> str:
-    """初始化自有 SQLite 库与三张表。
+    """初始化自有 SQLite 库与四张表（含 repair_queue 工作流字段迁移）。
 
     入参：db_path——库文件路径（相对项目根）。
     出参：实际使用的库路径字符串。
@@ -52,7 +56,13 @@ def init_db(db_path: str) -> str:
     conn = sqlite3.connect(str(p))                # 连接自有库（可写）
     try:                                          # 确保连接总能关闭
         conn.executescript(_DDL)                  # 幂等建表
-        conn.commit()                             # 提交 DDL
+        # —— 工作流字段迁移：旧库（无 assigned_to 等列）自动补列 ——
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(repair_queue)").fetchall()}
+        for col, decl in [("assigned_to", "TEXT DEFAULT ''"), ("assigned_at", "TEXT"),
+                          ("closed_at", "TEXT"), ("conclusion", "TEXT DEFAULT ''")]:
+            if col not in cols:                   # 缺列才补（幂等）
+                conn.execute(f"ALTER TABLE repair_queue ADD COLUMN {col} {decl}")
+        conn.commit()                             # 提交 DDL 与迁移
     finally:                                      # 无论成败都释放连接
         conn.close()
     return str(p)                                 # 返回实际库路径，便于自测断言

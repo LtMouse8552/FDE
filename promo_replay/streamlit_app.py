@@ -46,7 +46,8 @@ def load_audit():
             "SELECT id, biz_id, rule_version, trigger_reason, handler, confirm_time, conclusion "
             "FROM audit_logs ORDER BY id DESC").fetchall()
         queue = conn.execute(
-            "SELECT id, biz_id, reason, status, created_at FROM repair_queue ORDER BY id DESC").fetchall()
+            "SELECT id, biz_id, reason, status, assigned_to, assigned_at, "
+            "closed_at, conclusion, created_at FROM repair_queue ORDER BY id DESC").fetchall()
     finally:
         conn.close()
     return audit, queue
@@ -62,8 +63,8 @@ if mh["ok"]:
 else:
     st.warning(f"模型服务不可用（{mh['error']}）· 解释降级为 KB 依据 + 模板，不影响复算")
 
-tab_replay, tab_scenarios, tab_eval, tab_audit = st.tabs(
-    ["回放与解释", "场景核对演示", "评估断言", "审计与修复队列"])
+tab_replay, tab_scenarios, tab_eval, tab_audit, tab_metrics = st.tabs(
+    ["回放与解释", "场景核对演示", "评估断言", "审计与修复队列", "监控指标"])
 
 # ===== 页签 1：回放与解释 =====
 with tab_replay:
@@ -144,12 +145,72 @@ with tab_audit:
                      for r in audit], use_container_width=True)
     else:
         st.info("暂无留痕（运行回放后异常单会自动留痕）")
-    st.subheader(f"人工修复队列（f33，{len(queue)} 条）")
+    st.subheader(f"人工修复队列（f33 工作流，{len(queue)} 条）")
     if queue:
-        st.dataframe([dict(zip(["id","业务编号","原因","状态","入队时间"], r)) for r in queue],
-                     use_container_width=True)
+        st.dataframe([dict(zip(["id","业务编号","原因","状态","接手人","分配时间","关闭时间","结论","入队时间"], r))
+                     for r in queue], use_container_width=True)
+        # 工作流统计（SLA 时限 + 状态分布）
+        from app.core import queue_workflow
+        s = queue_workflow.stats()
+        c1, c2, c3, c4 = st.columns(4)
+        c1.metric("队列总数", s["total"])
+        c2.metric("超时未关闭", s["overdue"], delta_color="inverse")
+        c3.metric("SLA（小时）", s["sla_hours"])
+        c4.metric("平均关闭时长（h）", s["avg_close_hours"] if s["avg_close_hours"] is not None else "—")
+        st.caption("状态机：pending → assigned → processing → closed（dismissed 可重新激活）；"
+                   "关闭/挂起必填结论，超时单标 overdue。批量与签核需登录（auditor/admin）。")
     else:
         st.info("暂无待修复项")
+
+# ===== 页签 5：监控指标 =====
+with tab_metrics:
+    from app.core import metrics
+    st.write("三类指标聚合：回放趋势 / 模型调用 / 检出率（数据来自 metrics.db、model_calls.db、replay.db 只读聚合）。")
+    ov = metrics.overview()
+    # —— 回放指标 ——
+    st.subheader("回放运行趋势（最近 20 次）")
+    trend = ov["replay"]["trend"]
+    if trend:
+        import pandas as pd
+        tdf = pd.DataFrame(trend)
+        tdf = tdf[["run_at", "activities", "carts", "flagged", "negative_detected",
+                   "assert_a", "assert_b", "assert_c", "duration_ms", "data_dir"]]
+        st.dataframe(tdf, use_container_width=True)
+        last = trend[0]
+        c1, c2, c3 = st.columns(3)
+        c1.metric("最近运行", f"{last['carts']} 单 / {last['duration_ms']}ms")
+        c2.metric("断言 A/B/C", f"{last['assert_a']}/{last['assert_b']}/{last['assert_c']}（1 过 0 败）")
+        c3.metric("负应付检出", last["negative_detected"])
+    else:
+        st.info("暂无回放记录（运行 python -m harness.runner 后自动落库）")
+    # —— 模型指标 ——
+    st.subheader("GLM4 调用统计（近 24 小时）")
+    m = ov["model"]
+    if m["total"] > 0:
+        c1, c2, c3, c4 = st.columns(4)
+        c1.metric("调用总数", m["total"])
+        c2.metric("成功率", f"{m['success_rate']*100:.0f}%" if m["success_rate"] is not None else "—")
+        c3.metric("平均耗时（ms）", m["avg_latency_ms"] if m["avg_latency_ms"] is not None else "—")
+        c4.metric("Token（入/出）", f"{m['prompt_tokens']}/{m['completion_tokens']}")
+        if m["by_purpose"]:
+            st.caption("按用途：" + "；".join(f"{k} {v['total']}次(成功{v['success']})"
+                                              for k, v in m["by_purpose"].items()))
+    else:
+        st.info("近 24 小时无模型调用记录")
+    # —— 检出率指标 ——
+    st.subheader("检出率（断言 C 数据源）")
+    d = ov["detection"]
+    if d["total_carts"] > 0:
+        c1, c2, c3, c4 = st.columns(4)
+        c1.metric("回放单量", d["total_carts"])
+        c2.metric("历史负应付", d["negative_original"])
+        c3.metric("检出率", f"{d['detection_rate']*100:.0f}%" if d["detection_rate"] is not None else "—",
+                  help="检出数 / 历史负应付原单数（断言 C 口径：应 100%）")
+        c4.metric("转人工率", f"{d['manual_rate']*100:.0f}%" if d["manual_rate"] is not None else "—")
+        if d["rule_versions"]:
+            st.caption("涉及规则版本：" + "、".join(d["rule_versions"]))
+    else:
+        st.info("暂无回放记录（检出率需回放落库后可算）")
 
 st.divider()
 st.caption("边界：只读核对与人工交接 · 模型输出仅作解释与分类辅助，不作为放行/改价/发资金依据 · "

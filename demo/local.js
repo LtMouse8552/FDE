@@ -15,7 +15,8 @@ export const localScenarios = [
 ];
 
 // 模块级状态（与 app.js 的 history/evaluation 同风格；刷新页面重置，训练平台记录另行保存）
-let localState = { health: null, replay: null, scenario: null, busy: false, lastInput: { s: 'normal', q: '' } };
+let localState = { health: null, replay: null, scenario: null, busy: false, lastInput: { s: 'normal', q: '' },
+                   chatHistory: [], chatBusy: false };   // 对话状态：多轮历史 + 发送中标志
 
 // —— 数据获取（只读 GET，失败抛错由 bindLocal 用原生 message() 提示）——
 async function getJson(url) {
@@ -80,6 +81,7 @@ export function localEngineView() {
     </div>
     <h3 style="margin:1rem 0 .4rem">真实复算引擎</h3>${replayHtml}
     <h3 style="margin:1rem 0 .4rem">场景状态机</h3>${scHtml}
+    ${chatView()}
     <p class="demo-input-note">本页数据来自本地 Python 引擎（bridge.py 子进程）；「业务工作台」页签为平台 DEMO 原生合成演示，两者分开。</p>
   </section>`;
 }
@@ -101,4 +103,50 @@ export function bindLocal(onError, onDone) {
   if (sel) sel.onchange = () => { localState.lastInput.s = sel.value; };
   const q = document.getElementById('local-scenario-q');
   if (q) q.onchange = () => { localState.lastInput.q = q.value; };
+  // 对话页签事件（真实模型多轮对话）
+  const cb = document.getElementById('local-chat-send');
+  if (cb) cb.onclick = async () => {
+    const inputEl = document.getElementById('local-chat-input');
+    const text = (inputEl.value || '').trim();
+    if (!text) return;
+    localState.chatHistory.push({ role: 'user', content: text });   // 记录用户轮次
+    inputEl.value = '';
+    localState.chatBusy = true;
+    try {
+      const r = await fetch('/api/local/chat', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ history: localState.chatHistory.slice(0, -1), input: text }),
+      });
+      const d = await r.json();
+      if (d.blocked) { localState.chatHistory.push({ role: 'assistant', content: '⛔ ' + (d.error || '越界请求已拦截') }); }
+      else if (d.ok && d.content) {
+        let text = d.content;
+        if (d.kb_sources && d.kb_sources.length) text += '\n\n📎 知识库依据：' + d.kb_sources.join('、');  // 附检索来源（可追溯）
+        localState.chatHistory.push({ role: 'assistant', content: text });
+      }
+      else { localState.chatHistory.push({ role: 'assistant', content: '（模型不可用：' + (d.error || '未知错误') + '）' }); }
+    } catch (e) { localState.chatHistory.push({ role: 'assistant', content: '（对话请求失败：' + e.message + '）' }); }
+    finally { localState.chatBusy = false; onError && onError(null); onDone(); }
+  };
+  const ci = document.getElementById('local-chat-input');
+  if (ci) ci.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); cb && cb.click(); } };
+  const clr = document.getElementById('local-chat-clear');
+  if (clr) clr.onclick = () => { localState.chatHistory = []; onDone(); };
+}
+
+// —— 智能体真实对话（多轮，走 /api/local/chat → bridge.py → GLM4 业务系统提示词）——
+export function chatView() {
+  const h = localState.chatHistory;
+  const msgs = h.length
+    ? h.map(m => `<div style="margin:.5rem 0;padding:.6rem .8rem;border-radius:8px;${m.role === 'user' ? 'background:#eef4ff;margin-left:15%' : 'background:#f6f8fa;margin-right:15%'}"><small style="opacity:.6">${m.role === 'user' ? '我' : '助手 · GLM4'}</small><p style="margin:.3rem 0 0;white-space:pre-wrap">${esc(m.content)}</p></div>`).join('')
+    : '<p class="demo-input-note">向助手咨询业务问题，例如：「负应付风险单为什么要转人工？」「断言 C 的口径是什么？」</p>';
+  return `<section class="demo-panel"><div class="demo-panel-title"><h2>智能体对话</h2><span>GLM4 · 真实多轮 · 只读红线</span></div>
+    <div style="max-height:420px;overflow-y:auto;margin:.6rem 0">${msgs}</div>
+    <div style="display:flex;gap:.6rem;align-items:flex-end">
+      <textarea id="local-chat-input" rows="2" placeholder="输入业务问题（Enter 发送，Shift+Enter 换行）" style="flex:1;resize:vertical" maxlength="500" ${localState.chatBusy ? 'disabled' : ''}></textarea>
+      <button id="local-chat-send" class="demo-run" ${localState.chatBusy ? 'disabled' : ''}>${localState.chatBusy ? '思考中…' : '发送'}</button>
+      <button id="local-chat-clear" class="secondary" ${h.length ? '' : 'disabled'}>清空</button>
+    </div>
+    <p class="demo-input-note">对话经业务系统提示词约束：只读核对助手，不给出放行/改价/支付建议；越界请求（自动审批等）直接拦截不进模型；每轮调用留日志。</p>
+  </section>`;
 }

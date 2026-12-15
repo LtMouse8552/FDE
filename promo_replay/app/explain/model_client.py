@@ -145,3 +145,48 @@ def explain_scenario(scenario: str, status: str, title: str, summary: str,
     if r["ok"] and r["content"].strip():          # 成功且有内容
         return r["content"].strip()[:250]         # 截断防止过长
     return None                                   # 降级：无模型输出
+
+
+# 业务系统提示词：让对话基于真实业务上下文回答，而不是泛泛演示
+_BUSINESS_SYSTEM_PROMPT = (
+    "你是星澜电商「促销规则与活动复盘」业务核对助手，服务于只读离线回放系统。"
+    "你的职责：\n"
+    "1. 解释复算结果：满减/券/补贴叠加后的应付金额、退款拆单门槛重算、负应付与优惠超额检出原因；\n"
+    "2. 说明异常处理流程：哪类异常强制转人工、六要素留痕是什么、修复队列怎么用；\n"
+    "3. 回答业务口径问题：指标基线怎么算、断言 A/B/C 是什么、只读边界指什么。\n"
+    "红线约束：\n"
+    "- 你是只读核对助手，绝不给出放行、改价、支付、自动审批建议，也不执行任何写回动作；\n"
+    "- 涉及具体金额判定、规则口径变更、授权审批时，明确告知需人工确认，不代替签核；\n"
+    "- 不编造数据：没有依据的信息如实说'需要查系统记录或问业务负责人'。\n"
+    "回答风格：简洁、用业务人员听得懂的话、必要时分点。"
+)
+
+
+def chat_with_context(history: list[dict], user_input: str,
+                     max_turns: int = 10, timeout: float = 120.0,
+                     kb_context: str = "") -> dict:
+    """多轮真实对话（智能体对话页签的核心，替代演示话术）。
+
+    入参：history——既往对话 [{"role":"user"|"assistant","content":...}]；
+          user_input——本轮用户输入；max_turns——上下文窗口上限（防 token 爆炸）；timeout——秒；
+          kb_context——KB 检索到的业务资料片段（注入系统提示词，让回答基于真实规则而非模型幻觉）。
+    出参：{"ok","content","model","latency_ms","error"}；模型离线时 ok=False 由调用方提示。
+    失败行为：网络/模型异常不抛出，返回 ok=False；对话内容不落业务库（仅调用日志留痕）。
+    红线：系统提示词内置只读约束；越界请求（自动审批/支付等）由调用方先经拦截再进对话。
+    """
+    # 截取最近 max_turns 轮（每轮 user+assistant 两条），控制上下文长度
+    recent = history[-(max_turns * 2):] if len(history) > max_turns * 2 else history
+    system_prompt = _BUSINESS_SYSTEM_PROMPT          # 业务系统提示词
+    if kb_context.strip():                          # 有 KB 检索依据时注入（RAG：回答基于真实资料）
+        system_prompt += ("\n\n【知识库资料】以下是本系统知识库检索到的真实资料，"
+                          "回答必须严格基于这些资料中的口径与数字，禁止用你自带的通用知识补充或改写：\n"
+                          + kb_context[:2000] +
+                          "\n\n【资料不足时的纪律】如果资料没有提到所问内容，直接回答"
+                          "'知识库未收录该口径，建议查系统记录或问业务负责人'，不要猜测、"
+                          "不要用通用电商知识填空、不要编造数字或规则。")
+    messages = [{"role": "system", "content": system_prompt}]
+    messages += [{"role": m["role"], "content": m["content"]} for m in recent
+                 if m.get("role") in ("user", "assistant") and m.get("content")]  # 只取合法轮次
+    messages.append({"role": "user", "content": user_input})  # 本轮输入
+    return chat(messages, purpose="conversation", temperature=0.3,
+             max_tokens=400, timeout=timeout)    # 对话略高温度但仍有约束

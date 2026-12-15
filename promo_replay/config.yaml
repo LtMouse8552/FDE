@@ -5,6 +5,11 @@ app:
 data:
   snapshots_dir: data/snapshots  # 两场历史活动的脱敏快照目录（外部提供，只读接入）
   sample_dir: data/sample        # M1 先行使用的脱敏样例数据目录（已拍板）
+  repair_sla_hours: 48          # 修复队列 SLA（小时）：超时未关闭的单标 overdue 并计入统计
 model:
   base_url: ""                   # OpenAI 兼容协议模型地址（禁止写死，留空待配置）
   api_key_env: PROMO_MODEL_KEY   # 模型 key 的环境变量名，代码只读环境变量、不落盘
+auth:
+  secret_env: JWT_SECRET        # JWT 签名 secret 的环境变量名（只读环境变量，不落盘）；
+                               # 生成示例：python -c "import secrets;print(secrets.token_hex(32))"
+  token_ttl_hours: 8             # token 有效期（小时），代码内固定值，此处仅文档口径

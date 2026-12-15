@@ -1,11 +1,37 @@
 """回放编排模块：加载 → 归一化 → 复算（M2 真实引擎）→ 异常留痕 → 组装断言输入。"""
 import json                                        # 解析规则版本
+import sqlite3                                     # 回放记录落库（检出率指标数据源）
 from pathlib import Path                           # 定位规则文件
 from app.replay.loader import load_activities      # 快照加载（去重+时间戳，f35）
 from app.replay.carts import normalize_carts, register_repair  # 归一化与修复队列（f33）
 from app.rules.engine import recompute_cart        # 复算引擎（REQ-2）
 from app.rules.manual import classify_manual, model_assist  # 四类强制转人工判定（f44）+ GLM4 分类辅助
 from app.core.audit import log_audit               # 六要素留痕（f45）
+from app.core.config import load_config             # 库路径来自配置
+from app.core.db import init_db                    # 幂等建表
+
+
+def record_cart(merged: dict, activity_id: str) -> None:
+    """回放记录落库（replay_records 表，检出率指标数据源）。
+
+    入参：merged——复算后购物车记录；activity_id——所属活动编号。
+    出参：无。
+    失败行为：写库失败异常上抛——回放记录不可静默丢失（与审计同纪律）；
+            仅存本系统自有数据，不触碰任何线上系统（红线 f30/f32）。
+    """
+    db_path = load_config().get("app", {}).get("db_path", "data/replay.db")
+    init_db(db_path)                               # 幂等确保表存在
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.execute(
+            "INSERT INTO replay_records (activity_id, cart_id, cart_type, payable_original, "
+            "payable_recomputed, negative_flag, rule_version) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (activity_id, merged.get("cart_id", ""), merged.get("cart_type", ""),
+             merged.get("payable_original"), merged.get("payable_recomputed"),
+             merged.get("negative_flag", 0), merged.get("rule_version", "")))
+        conn.commit()
+    finally:
+        conn.close()
 
 
 def load_rules(data_dir: str) -> dict:
@@ -46,6 +72,7 @@ def run_replay(data_dir: str) -> dict:
             assist = model_assist(merged)         # GLM4 分类辅助（仅歧义单，硬规则优先）
             if assist:                           # 有模型建议时写入记录（仅辅助，不作放行依据）
                 merged["model_assist"] = assist   # 模型分类建议与红线声明
+            record_cart(merged, act["activity_id"])  # 回放记录落库（检出率指标数据源）
             done.append(merged)                    # 收集本场结果
         result["activities"].append({"activity_id": act["activity_id"], "carts": done})  # 单场结果
     return result                                  # 断言输入

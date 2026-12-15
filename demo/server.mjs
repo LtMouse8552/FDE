@@ -59,11 +59,23 @@ function sendJson(res, code, obj){
 
 const server=http.createServer(async(req,res)=>{
   const url = new URL(req.url, 'http://localhost');
+  let body = '';                                   // POST 请求体缓存（chat 对话用）
+  if (req.method === 'POST') {
+    for await (const chunk of req) body += chunk;  // 收集请求体
+    if (body.length > 4096) { sendJson(res, 413, {ok:false, error:'请求体过大（限 4KB）'}); return; }  // 防超大包
+  }
   // —— 融合端点（新增，只读）——
   if (url.pathname.startsWith('/api/local/')) {
-    if (req.method !== 'GET') { sendJson(res, 405, {ok:false, error:'仅支持 GET（只读红线）'}); return; }
     let result;
-    if (url.pathname === '/api/local/health') result = await runBridge(['health']);
+    if (url.pathname === '/api/local/chat' && req.method === 'POST') {
+      // 真实对话端点：POST /api/local/chat，体 {"history":[...],"input":"..."}；只读红线由 bridge 侧拦截
+      let parsed;
+      try { parsed = JSON.parse(body || '{}'); } catch { sendJson(res, 400, {ok:false, error:'请求体须为 JSON'}); return; }
+      const history = Array.isArray(parsed.history) ? parsed.history.slice(-20) : [];  // 历史上限 20 条（防 token 爆炸）
+      const input = typeof parsed.input === 'string' ? parsed.input.slice(0, 500) : '';  // 输入限长 500（与 bridge 同口径）
+      result = await runBridge(['chat', JSON.stringify(history), input]);
+    } else if (req.method !== 'GET') { sendJson(res, 405, {ok:false, error:'仅支持 GET（chat 除外）'}); return; }
+    else if (url.pathname === '/api/local/health') result = await runBridge(['health']);
     else if (url.pathname === '/api/local/replay') result = await runBridge(['replay']);
     else if (url.pathname === '/api/local/scenario') {
       const s = sanitizeScenario(url.searchParams.get('s') || 'normal');   // 场景白名单
@@ -72,7 +84,7 @@ const server=http.createServer(async(req,res)=>{
       const q = sanitizeQuery(url.searchParams.get('q') || '');             // 请求文本限长 200
       result = await runBridge(['scenario', s, r, i, q]);
     } else result = {ok:false, error:'未知本地端点'};
-    sendJson(res, result.ok === false && result.error ? 502 : 200, result);
+    sendJson(res, result.ok === false && result.error ? (result.blocked ? 403 : 502) : 200, result);
     return;
   }
   // —— 原生静态服务（平台 DEMO 原样保留）——

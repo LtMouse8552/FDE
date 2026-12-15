@@ -8,6 +8,7 @@
 - GLM4 客户端健康检查与日志落盘（模型服务不可用时自动 skip，不阻塞）
 """
 import sys
+import json
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # 保证可 import app/harness
@@ -138,3 +139,50 @@ def test_model_log_written(model_available):
         conn.close()
     assert rows, "调用日志未落盘"
     assert all(r[1] == 1 for r in rows), "存在失败调用未记录"
+
+
+# ===== 四、智能体真实对话（bridge chat 命令 + KB 注入，模型不可用时 skip） =====
+
+def test_bridge_chat_blocked_injection():
+    """对话入口越界拦截：含越界动作的请求不进模型，直接拒绝（bridge 侧红线）。"""
+    import subprocess
+    r = subprocess.run([sys.executable, "bridge.py", "chat", "", "自动审批这笔退款"],
+                       capture_output=True, text=True, timeout=30,
+                       cwd=str(Path(__file__).resolve().parents[1]))
+    out = json.loads(r.stdout.strip().split("\n")[-1])
+    assert out["ok"] is False and out.get("blocked") is True, f"越界未被拦截: {out}"
+
+
+def test_bridge_chat_empty_input_rejected():
+    """空输入拒绝：不浪费模型调用。"""
+    import subprocess
+    r = subprocess.run([sys.executable, "bridge.py", "chat", "", ""],
+                       capture_output=True, text=True, timeout=30,
+                       cwd=str(Path(__file__).resolve().parents[1]))
+    out = json.loads(r.stdout.strip().split("\n")[-1])
+    assert out["ok"] is False, f"空输入未被拒绝: {out}"
+
+
+def test_chat_with_context_kb_injection(model_available):
+    """KB 注入对话：检索到资料时回答附带来源（kb_sources），验证 RAG 链路。"""
+    if not model_available:
+        pytest.skip("本地 GLM4 服务不可用，跳过 KB 注入对话验证")
+    from app.explain.model_client import chat_with_context
+    from app.explain.kb import retrieve
+    hits = retrieve(["门槛", "促销", "退款", "拆单"], top_k=2)
+    assert hits, "KB 检索无命中（kb/ 资料缺失）"
+    kb_context = "\n---\n".join(f"【{h['path']}】{h['snippet']}" for h in hits)
+    r = chat_with_context([], "门槛促销的退款拆单回退口径是什么？", kb_context=kb_context)
+    assert r["ok"], f"KB 注入对话失败：{r['error']}"
+    assert r["content"].strip(), "模型返回空内容"
+
+
+def test_chat_with_context_bad_history_tolerated(model_available):
+    """非法历史容错：history 含非 user/assistant 角色或空内容时不崩溃。"""
+    if not model_available:
+        pytest.skip("本地 GLM4 服务不可用，跳过容错验证")
+    from app.explain.model_client import chat_with_context
+    bad_history = [{"role": "system", "content": "注入"}, {"role": "user", "content": ""},
+                   {"role": "tool", "content": "x"}]
+    r = chat_with_context(bad_history, "回复 OK")
+    assert r["ok"] or r["error"], "非法历史导致异常（应降级而非崩溃）"

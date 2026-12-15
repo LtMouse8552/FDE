@@ -3,5 +3,6 @@ uvicorn      # FastAPI 的 ASGI 运行器
 pyyaml       # 解析 config.yaml（MVP 指定配置载体）
 pandas       # 离线复算（M1 起使用）
 httpx        # GLM4 模型调用（OpenAI 兼容协议，评审要求真实调用）
+pyjwt        # JWT 签发与校验（登录与权限，真实可用项目）
 streamlit   # 演示界面（部署决策：streamlit）
-pytest       # 测试套件（tests/ 21 用例）
+pytest       # 测试套件（tests/）

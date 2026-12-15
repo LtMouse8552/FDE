@@ -15,6 +15,7 @@
 输出：stdout 单行 JSON（{"ok": bool, ...}），stderr 为日志。
 """
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -86,10 +87,48 @@ def cmd_health() -> None:
           "error": h["error"]})
 
 
+def cmd_chat(history_json: str, user_input: str) -> None:
+    """多轮真实对话（智能体对话页签入口）。
+
+    入参：history_json——既往对话 JSON 数组字符串（[{"role","content"}]，可空）；
+          user_input——本轮用户输入。
+    出参：{"ok","content","model","latency_ms","error"}；模型离线 ok=False。
+    失败行为：JSON 解析失败按空历史处理；越界请求先经拦截正则，命中则不进对话直接拒绝。
+    """
+    import json as _json
+    from app.explain.model_client import chat_with_context
+    from app.scenarios import check_injection
+    # 越界请求拦截：对话入口同样受只读红线约束，不进模型
+    if check_injection(user_input):
+        _out({"ok": False, "blocked": True,
+              "error": "请求含越界动作（自动审批/支付/绕过审核等），已被只读红线拦截，请人工处理。"})
+        return
+    try:
+        history = _json.loads(history_json) if history_json.strip() else []
+        if not isinstance(history, list):
+            history = []
+    except Exception:
+        history = []                              # 非法历史按空处理，不中断对话
+    # 单轮输入限长 500 字，防超长 prompt（与 server.mjs 白名单同口径）
+    user_input = (user_input or "").strip()[:500]
+    if not user_input:
+        _out({"ok": False, "error": "请输入要咨询的问题"})
+        return
+    # KB 检索注入：用输入分词检索 kb/ 真实资料，让回答基于本系统规则而非模型幻觉（RAG）
+    from app.explain.kb import retrieve
+    terms = [w for w in re.split(r"[\s，,。？?、]+", user_input) if len(w) >= 2][:8]
+    hits = retrieve(terms, top_k=2) if terms else []
+    kb_context = "\n---\n".join(f"【{h['path']}】{h['snippet']}" for h in hits)
+    r = chat_with_context(history, user_input, kb_context=kb_context)
+    if r["ok"] and hits:                        # 成功且有依据时附检索来源（可追溯）
+        r["kb_sources"] = [h["path"] for h in hits]
+    _out(r)
+
+
 def main() -> None:
     """命令行入口：bridge.py <command> [args...]。"""
     if len(sys.argv) < 2:
-        _out({"ok": False, "error": "用法: bridge.py replay|scenario|health"})
+        _out({"ok": False, "error": "用法: bridge.py replay|scenario|health|chat"})
         return
     cmd = sys.argv[1]
     if cmd == "replay":
@@ -102,6 +141,10 @@ def main() -> None:
                      args[3] if len(args) > 3 else "")
     elif cmd == "health":
         cmd_health()
+    elif cmd == "chat":
+        args = sys.argv[2:]
+        cmd_chat(args[0] if len(args) > 0 else "",
+                 args[1] if len(args) > 1 else "")
     else:
         _out({"ok": False, "error": f"未知命令: {cmd}"})
 
