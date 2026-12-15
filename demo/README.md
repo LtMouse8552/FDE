@@ -2,6 +2,8 @@
 
 核对星澜电商的本次事件、来源与交接条件。
 
+> **融合说明**：本目录是 FDE 训练中心 DEMO 源码的融合版——在原生框架上增加了第五页签「本地引擎」（`local.js`），代理本地 Python 复算引擎与 GLM4 真实模型调用（`server.mjs` 的 `/api/local/*` 端点 → `promo_replay/bridge.py`）。完整架构、运行步骤与测试方法见**项目根目录 [README.md](../README.md)**；本文保留平台原始说明作溯源。
+
 ## 运行
 
 需要 Node.js 22 或以上，无第三方依赖，无需 npm install。

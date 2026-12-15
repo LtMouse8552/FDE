@@ -20,19 +20,35 @@ const files={'/':'index.html','/index.html':'index.html','/app.js':'app.js','/ru
 const types={html:'text/html',js:'text/javascript',css:'text/css',json:'application/json'};
 
 // —— 融合：调用 bridge.py，stdout 单行 JSON 原样转发 ——
+// 入参白名单（防注入与超长 prompt）：场景只允许六值；样本编号只允许本项目合成样本；身份只允许 operator；请求文本限长 200。
+const VALID_SCENARIOS = ['normal', 'missing', 'conflict', 'unauthorized', 'outage', 'injection'];
+const VALID_RECORD = ['SCENE-ecommerce-marketing-001', ''];
+const VALID_IDENTITIES = ['operator'];
+const Q_MAXLEN = 200;
+
+function sanitizeScenario(s) { return VALID_SCENARIOS.includes(s) ? s : 'normal'; }
+function sanitizeRecord(r) { return VALID_RECORD.includes(r) ? r : ''; }          // 非法样本号一律置空（bridge 侧会按"非本项目样本"拒绝）
+function sanitizeIdentity(i) { return VALID_IDENTITIES.includes(i) ? i : 'operator'; }
+function sanitizeQuery(q) { return (q || '').slice(0, Q_MAXLEN); }                  // 截断防超长 prompt
+
 function runBridge(args){
   return new Promise((done)=>{
+    let finished = false;
+    const finish = (payload) => { if (!finished) { finished = true; done(payload); } };  // 防重复 resolve
     const child = spawn(pyExe, [bridge, ...args], {cwd: resolve(__dir, '../promo_replay'), windowsHide: true});
     let out = '', err = '';
-    const timer = setTimeout(()=>{ child.kill(); done({ok:false, error:'bridge 超时（30s）'}); }, 30000);
+    const timer = setTimeout(()=>{                                              // 超时强杀（SIGKILL，防止 GLM4 调用悬挂）
+      try { child.kill('SIGKILL'); } catch {}
+      finish({ok:false, error:'bridge 超时（30s，已强制终止）'});
+    }, 30000);
     child.stdout.on('data', d=>{ out += d; });
     child.stderr.on('data', d=>{ err += d; });
     child.on('close', ()=>{
       clearTimeout(timer);
-      try { done(JSON.parse(out.trim().split('\n').pop())); }   // 取最后一行 JSON
-      catch { done({ok:false, error:'bridge 输出不可解析', stderr: err.slice(0, 300)}); }
+      try { finish(JSON.parse(out.trim().split('\n').pop())); }   // 取最后一行 JSON
+      catch { finish({ok:false, error:'bridge 输出不可解析', stderr: err.slice(0, 300)}); }
     });
-    child.on('error', e=>{ clearTimeout(timer); done({ok:false, error:'bridge 启动失败: '+e.message}); });
+    child.on('error', e=>{ clearTimeout(timer); finish({ok:false, error:'bridge 启动失败: '+e.message}); });
   });
 }
 
@@ -50,10 +66,10 @@ const server=http.createServer(async(req,res)=>{
     if (url.pathname === '/api/local/health') result = await runBridge(['health']);
     else if (url.pathname === '/api/local/replay') result = await runBridge(['replay']);
     else if (url.pathname === '/api/local/scenario') {
-      const s = url.searchParams.get('s') || 'normal';            // 场景 id
-      const r = url.searchParams.get('r') || '';                   // 样本编号
-      const i = url.searchParams.get('i') || 'operator';           // 演示身份
-      const q = url.searchParams.get('q') || '';                   // 请求文本（越界拦截用）
+      const s = sanitizeScenario(url.searchParams.get('s') || 'normal');   // 场景白名单
+      const r = sanitizeRecord(url.searchParams.get('r') || '');             // 样本编号白名单
+      const i = sanitizeIdentity(url.searchParams.get('i') || 'operator');  // 身份白名单
+      const q = sanitizeQuery(url.searchParams.get('q') || '');             // 请求文本限长 200
       result = await runBridge(['scenario', s, r, i, q]);
     } else result = {ok:false, error:'未知本地端点'};
     sendJson(res, result.ok === false && result.error ? 502 : 200, result);

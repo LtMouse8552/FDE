@@ -118,3 +118,30 @@ def health() -> dict:
     except Exception as e:                       # 不可用降级
         return {"ok": False, "model": cfg["model"],
                 "base_url": cfg["base_url"], "error": str(e)[:200]}
+
+
+# 场景解释统一提示词（bridge.py 与 narrator.py 共用，收敛于此避免重复）
+_SCENARIO_EXPLAIN_PROMPT = (
+    "你是促销规则复盘助手。请用一到两句中文向业务人员解释本次核对结果，"
+    "不要给出放行、改价或付款建议。\n"
+    "场景：{scenario} · 状态：{status}\n标题：{title}\n摘要：{summary}\n明细：{details}"
+)
+
+
+def explain_scenario(scenario: str, status: str, title: str, summary: str,
+                     details: list[str] | None = None) -> str | None:
+    """为场景状态机结果生成 GLM4 自然语言解释（统一出口）。
+
+    入参：scenario——场景 id；status——状态机状态；title/summary——结果标题与摘要；details——明细列表。
+    出参：模型生成的解释文本（截断 250 字）；模型不可用或返回空时返回 None（降级）。
+    失败行为：调用失败由 chat 内部留日志并返回 ok=False，此处降级为 None；
+            绝不把模型输出当放行依据（红线：仅解释辅助）。
+    """
+    prompt = _SCENARIO_EXPLAIN_PROMPT.format(
+        scenario=scenario, status=status, title=title, summary=summary,
+        details="；".join(details) if details else "无")
+    r = chat([{"role": "user", "content": prompt}], purpose="demo-explain",
+             temperature=0.2, max_tokens=150)     # 低温度保证解释稳定
+    if r["ok"] and r["content"].strip():          # 成功且有内容
+        return r["content"].strip()[:250]         # 截断防止过长
+    return None                                   # 降级：无模型输出

@@ -102,15 +102,14 @@ node --test demo.test.mjs
 ## 目录结构
 
 ```
-demo/                        # ★ 主体框架：平台 DEMO 源码（融合版）
-├── index.html               # 原生界面（standalone 模式，零改动）
-├── app.js                   # 原生四页签渲染（仅追加 local 页签挂接 3 行）
-├── runtime.js               # 原生六场景离线编排（零改动）
-├── local.js                 # ★ 融合新增：本地引擎挂接模块（第五页签）
-├── server.mjs               # 原生静态服务 + ★ /api/local/* 代理端点（子进程调 bridge）
-├── demo.test.mjs             # 原生断言（框架基线，2/2 通过）
-├── project.json / style.css # 原生配置与样式（零改动）
-└── verify_fusion.py        # 融合端点全链路验证脚本
+demo/                        # ★ 主体框架：借鉴平台 DEMO 源码（融合版，原生代码已按融合需要改造）
+├── index.html               # 产品界面（standalone 模式）
+├── app.js                   # 五页签渲染（含「本地引擎」页签 + 工作台融合横幅）
+├── runtime.js               # 原生六场景离线编排（合成样本，未改动）
+├── local.js                 # ★ 融合模块：本地引擎页签渲染/事件绑定/数据获取
+├── server.mjs               # 静态服务 + /api/local/* 代理端点（参数白名单+SIGKILL超时）
+├── demo.test.mjs             # 断言 4/4（原生 2 + 融合冒烟 2）
+├── project.json / style.css # 配置与样式
 promo_replay/
 ├── bridge.py                # ★ 融合桥接：replay/scenario/health 三命令（供 server.mjs 调用）
 ├── config.yaml              # 配置外置（模型地址/数据目录/库路径）
@@ -120,7 +119,7 @@ promo_replay/
 │   ├── core/               # 配置/统一返回/六要素留痕/SQLite
 │   ├── replay/             # 快照加载/归一化/回放编排
 │   ├── rules/              # 复算引擎/门槛重算/异常判定/转人工（含 GLM4 分类辅助）
-│   ├── explain/             # KB 检索/GLM4 客户端/解释生成
+│   ├── explain/             # KB 检索/GLM4 客户端（含 explain_scenario 统一出口）/解释生成
 │   ├── api/                # 回放/规则检查/人工兜底三组路由
 │   └── scenarios.py        # 六场景状态机（与 DEMO runtime.js 同口径）
 ├── harness/                 # 8 类购物车清单/断言 A/B/C/运行器
@@ -131,7 +130,7 @@ promo_replay/
 │   ├── replay.db           # 回放库（.gitignore，不入库）
 │   └── model_calls.db     # GLM4 调用日志（评审要求留存）
 ├── kb/                      # 脱敏规则版本 + 已确认复盘结论
-└── scripts/                 # verify_mvp / acceptance_report
+└── scripts/                 # verify_mvp / verify_fusion / acceptance_report
 platform-reference/          # 平台原始导出（demo-src 未改动副本 + 训练记录 + catalog/attempt JSON）
 docs/                        # 业务挖掘/调研/流程图/报价测算等业务产物（白名单制入库）
 ```

@@ -68,16 +68,11 @@ def cmd_scenario(scenario: str, record_id: str, identity: str, request_text: str
                        request_text=request_text or "")
     model_note = None
     if out["status"] in ("review", "manual", "needs-info"):
-        # 仅在需要人工核对的状态下调用 GLM4 生成解释（省调用，硬规则优先）
-        from app.explain.model_client import chat
-        prompt = ("你是促销规则复盘助手。请用一到两句中文向业务人员解释本次核对结果，"
-                  "不要给出放行、改价或付款建议。\n"
-                  f"场景：{scenario} · 状态：{out['status']}\n标题：{out['title']}\n"
-                  f"摘要：{out['summary']}\n明细：{'；'.join(out['details']) or '无'}")
-        r = chat([{"role": "user", "content": prompt}], purpose="demo-explain",
-                 temperature=0.2, max_tokens=150)
-        if r["ok"] and r["content"].strip():
-            model_note = r["content"].strip()[:250]
+        # 仅在需要人工核对的状态下调用 GLM4 生成解释（省调用，硬规则优先）；
+        # prompt 收敛在 model_client.explain_scenario（与 narrator 共用，避免重复）
+        from app.explain.model_client import explain_scenario
+        model_note = explain_scenario(scenario, out["status"], out["title"], out["summary"],
+                                      out.get("details"))
     out["expected_status"] = EXPECTED_STATUS.get(scenario)
     out["model_explanation"] = model_note
     _out(out)
