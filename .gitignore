@@ -16,10 +16,9 @@ promo_replay/data/model_calls.db
 .idea/
 .vscode/
 
-# 内部状态与备份（.atomcode/.workbuddy 为工具内部状态；docs-git-backup 含 GitHub 凭证 config，均不入库）
+# 内部状态（.atomcode/.workbuddy 为工具内部状态，不入库；旧 docs-git-backup 已移出项目外备份）
 .atomcode/
 .workbuddy/
-docs-git-backup-20261210/
 
 # docs 业务发现材料未脱敏，按红线不外推；白名单中的脱敏工程产物入库。
 # 注意：不能用 docs/**（父目录被忽略后 git 不再下探，否定规则全部失效），须逐目录忽略、只放开文件。
