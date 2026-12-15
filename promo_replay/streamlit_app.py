@@ -19,10 +19,100 @@ from app.replay.orchestrator import run_replay    # 回放编排（含复算与 
 from app.explain.narrator import explain_activity # 解释生成（KB + GLM4）
 from app.explain.model_client import health        # 模型服务健康检查
 from app.scenarios import SCENARIOS, run_scenario, evaluate_scenarios  # 场景状态机
+from app.core import auth                         # 认证与权限（M2-2 登录系统实装）
 import sqlite3                                     # 审计/队列查询
 
 st.set_page_config(page_title="促销规则与活动复盘 · 业务核对助手", page_icon="促",
                    layout="wide")
+
+# ===== M2-2 登录门禁（真实认证：JWT + 角色路由，替代演示身份硬编码） =====
+
+def _require_secret() -> bool:
+    """JWT secret 可用性检查：缺失时提示配置方法，不静默降级（auth._secret 会抛错）。"""
+    import os
+    cfg = load_config().get("auth", {}) or {}
+    env_name = cfg.get("secret_env", "JWT_SECRET")
+    secret = os.environ.get(env_name, "")
+    if len(secret) >= 32:
+        return True
+    st.error(f"缺少 JWT secret：请设置环境变量 {env_name}（至少 32 字符）后重启。"
+             f"生成示例：`python -c \"import secrets;print(secrets.token_hex(32))\"`")
+    st.stop()
+
+
+def _login_page() -> None:
+    """登录页：用户名+密码 → JWT 签发（8 小时有效）；首次使用引导初始化管理员。
+
+    红线：密码只存 PBKDF2 哈希（auth 模块保证）；登录成败留审计（login_logs）；
+          不泄露用户存在性（统一提示"用户名或密码错误"）。
+    """
+    _require_secret()
+    st.markdown("## 🔐 登录 · 促销规则与活动复盘")
+    st.caption("真实认证系统：JWT 令牌（8 小时有效）· 三级角色（经办人/审核人/管理员）· 登录留审计")
+    # 首次初始化引导（用户表为空时显示）
+    try:
+        auth.init_auth_db()
+        existing = auth.list_users()
+    except Exception as e:
+        st.error(f"认证库初始化失败：{e}")
+        st.stop()
+    if not existing:
+        st.info("👋 首次使用：请初始化管理员账号（仅用户表为空时生效，之后此入口消失）")
+        with st.form("bootstrap_form"):
+            bu = st.text_input("管理员用户名", key="bs_u")
+            bp = st.text_input("管理员密码（至少 8 字符）", type="password", key="bs_p")
+            bp2 = st.text_input("确认密码", type="password", key="bs_p2")
+            if st.form_submit_button("初始化管理员", type="primary"):
+                if len(bp) < 8:
+                    st.error("密码至少 8 字符")
+                elif bp != bp2:
+                    st.error("两次密码不一致")
+                else:
+                    r = auth.bootstrap_admin(bu.strip(), bp)
+                    if r["ok"]:
+                        st.success(f"管理员 {r['username']} 创建成功，请 below 登录")
+                        st.rerun()
+                    else:
+                        st.error(r["error"])
+        st.stop()
+    # 登录表单
+    with st.form("login_form"):
+        username = st.text_input("用户名", key="lg_u")
+        password = st.text_input("密码", type="password", key="lg_p")
+        if st.form_submit_button("登录", type="primary"):
+            r = auth.authenticate(username.strip(), password)
+            if r["ok"]:
+                st.session_state.auth = {"token": r["token"], "username": r["username"],
+                                        "role": r["role"], "role_label": r["role_label"],
+                                        "permissions": r["permissions"]}
+                st.rerun()
+            else:
+                st.error(r["error"] + "（连续失败会留审计记录）")
+
+
+def _require_login() -> dict:
+    """登录门禁：未登录显示登录页并终止；已登录校验 token 有效性（过期则清状态重登）。
+
+    出参：auth 状态 dict（含 username/role/role_label/permissions）。
+    """
+    if "auth" not in st.session_state:
+        _login_page()                               # 未登录：显示登录页（内部 st.stop）
+    a = st.session_state.auth
+    v = auth.verify_token(a["token"])                # token 有效性（过期/篡改则重登）
+    if not v["ok"]:
+        del st.session_state.auth
+        st.warning(f"登录已失效：{v['error']}，请重新登录")
+        _login_page()                               # 重显登录页（内部 st.stop）
+    return a
+
+
+AUTH = _require_login()                            # 全局认证状态（后续页签按角色路由）
+
+
+def _has_perm(perm: str) -> bool:
+    """当前用户是否具备指定权限（角色路由用）。"""
+    return perm in AUTH["permissions"]
+
 
 # 状态色映射（与平台 DEMO 六状态对齐）
 STATUS_LABEL = {"review": "待人工复核", "needs-info": "资料不足", "manual": "版本冲突转人工",
@@ -63,8 +153,17 @@ def _cached_health():
 
 mh = _cached_health()
 
-# 侧栏常驻模型徽标（与 demo 融合版 local-model-badge 同款：实时状态 + 降级说明）
+# 侧栏：当前用户 + 角色 + 登出（M2-2 登录系统实装：真实身份替代演示硬编码）
 with st.sidebar:
+    st.markdown(f"### 👤 {AUTH['username']}")
+    st.markdown(f"<span style='background:#eaf2ed;color:#287968;padding:3px 10px;border-radius:5px;"
+                f"font-size:12px;font-weight:600'>{AUTH['role_label']}</span>", unsafe_allow_html=True)
+    st.caption("权限：" + "、".join(sorted(AUTH["permissions"])[:6]) +
+               ("…" if len(AUTH["permissions"]) > 6 else ""))
+    if st.button("登出", key="logout_btn"):
+        del st.session_state.auth                   # 清认证状态（token 无状态，客户端丢弃即登出）
+        st.rerun()
+    st.divider()
     st.markdown("### 本地模型状态")
     if mh["ok"]:
         st.markdown(f"<span style='color:#1a7f37;font-weight:600'>● GLM4 在线</span><br>"
@@ -125,12 +224,15 @@ with tab_wf1:
     st.caption("数据源：data/sample 离线回放（断言 A/B/C 口径）；真实快照接入后自动切换。")
     st.divider()
     st.subheader("异常归因草稿（GLM4 生成，待人工确认）")
-    if st.button("生成归因草稿", type="primary", key="wf1_gen", disabled=not mh["ok"]):
-        with st.spinner("GLM4 归因分析中（首次调用需加载模型，约 10-50 秒）…"):
+    # M3 降级联动：模型离线不禁用按钮——draft.py 内部降级为规则模板草稿（不编造、仍待人工确认）
+    if st.button("生成归因草稿", type="primary", key="wf1_gen"):
+        with st.spinner("GLM4 归因分析中（首次调用需加载模型，约 10-50 秒）…" if mh["ok"] else "模型离线，生成规则模板草稿…"):
             _wf_baseline = {"total_carts": len(_wf_carts),
                            "negative_detected": sum(1 for c in _wf_carts if c.get("negative_flag"))}
             d = generate_draft("detect", anomalies=_wf_flagged[:20], baseline=_wf_baseline)
             _render_draft(d, "wf1")
+            if not mh["ok"]:
+                st.caption("⚠ 模型离线：本草稿为规则模板（基于断言口径），非 GLM4 生成；模型恢复后重新生成可获得归因建议。")
     elif "wf1_draft" in st.session_state:
         _render_draft(st.session_state["wf1_draft"], "wf1")
     else:
@@ -158,12 +260,15 @@ with tab_wf2:
         st.info("暂无矛盾点。从访谈/多来源核对中收集口径分歧、数据缺失、流程断点。")
     st.divider()
     st.subheader("根因分析报告草稿（GLM4 生成，待人工确认）")
+    # M3 降级联动：矛盾点未收集时禁用（无输入不生成）；模型离线不禁用（draft.py 降级规则模板）
     if st.button("生成根因草稿", type="primary", key="wf2_gen",
-                 disabled=not (mh["ok"] and st.session_state.wf2_conflicts)):
-        with st.spinner("GLM4 根因分析中…"):
+                 disabled=not st.session_state.wf2_conflicts):
+        with st.spinner("GLM4 根因分析中…" if mh["ok"] else "模型离线，生成规则模板草稿…"):
             d = generate_draft("analyze", conflicts=st.session_state.wf2_conflicts,
                               flow_notes="活动规划→规则配置→商品报名→试算→上线审核→复盘")
             _render_draft(d, "wf2")
+            if not mh["ok"]:
+                st.caption("⚠ 模型离线：本草稿为规则模板（基于矛盾点清单），非 GLM4 生成；模型恢复后重新生成可获得影响链分析。")
     elif "wf2_draft" in st.session_state:
         _render_draft(st.session_state["wf2_draft"], "wf2")
     else:
@@ -188,11 +293,14 @@ with tab_wf3:
             _q_sel = st.selectbox("选择待处理单", _q_opts, key="wf3_sel")
             _q_id = int(_q_sel.split(" ")[0][1:])
             _q_item = next(q for q in _wf_queue if q[0] == _q_id)
-            if st.button("生成处理建议草稿", type="primary", key="wf3_gen", disabled=not mh["ok"]):
-                with st.spinner("GLM4 生成处理建议中…"):
+            # M3 降级联动：模型离线不禁用——draft.py 降级为规则模板草稿（KB 口径引用仍有效）
+            if st.button("生成处理建议草稿", type="primary", key="wf3_gen"):
+                with st.spinner("GLM4 生成处理建议中…" if mh["ok"] else "模型离线，生成规则模板草稿…"):
                     d = generate_draft("resolve", queue_item={"biz_id": _q_item[1],
                                       "reason": _q_item[2], "status": _q_item[3]})
                     _render_draft(d, "wf3")
+                    if not mh["ok"]:
+                        st.caption("⚠ 模型离线：本草稿为规则模板（KB 口径引用仍有效），非 GLM4 生成；模型恢复后重新生成可获得处理步骤建议。")
             elif "wf3_draft" in st.session_state:
                 _render_draft(st.session_state["wf3_draft"], "wf3")
         else:
@@ -216,8 +324,9 @@ with tab_wf4:
     st.caption(_da + " ｜ " + _db + " ｜ " + _dc)
     st.divider()
     st.subheader("复盘报告草稿（GLM4 生成，待人工确认）")
-    if st.button("生成复盘草稿", type="primary", key="wf4_gen", disabled=not mh["ok"]):
-        with st.spinner("GLM4 生成复盘中…"):
+    # M3 降级联动：模型离线不禁用——draft.py 降级为规则模板草稿（断言结果与指标仍真实）
+    if st.button("生成复盘草稿", type="primary", key="wf4_gen"):
+        with st.spinner("GLM4 生成复盘中…" if mh["ok"] else "模型离线，生成规则模板草稿…"):
             from app.core import metrics as _m
             _det = _m.detection_stats()
             d = generate_draft("review",
@@ -227,6 +336,8 @@ with tab_wf4:
                 assertions={"a": _pa, "b": _pb, "c": _pc},
                 metrics={"detection_rate": _det.get("detection_rate")})
             _render_draft(d, "wf4")
+            if not mh["ok"]:
+                st.caption("⚠ 模型离线：本草稿为规则模板（断言结果与检出率指标仍真实），非 GLM4 生成；模型恢复后重新生成可获得趋势解读。")
     elif "wf4_draft" in st.session_state:
         _render_draft(st.session_state["wf4_draft"], "wf4")
     else:
@@ -385,8 +496,10 @@ with tab_tools:  # 支撑工具·智能体对话
                 "回答严格基于 kb/ 知识库资料；越界请求（自动审批/支付等）直接拦截不进模型。")
 
     # 输入与发送（chat_input 回车即发，与 DEMO 对话页签同体验）
+    # M3 降级联动：模型离线不禁用输入——越界拦截与 KB 检索不依赖模型，仍可用；
+    #             模型调用失败时下方已有降级提示（"模型不可用…不影响复算"）
     user_input = st.chat_input("输入业务问题（越界请求会被拦截）",
-                              disabled=st.session_state.chat_busy or not mh["ok"])
+                              disabled=st.session_state.chat_busy)
     col_a, col_b = st.columns([3, 1])
     with col_b:
         if st.button("清空对话", disabled=not st.session_state.chat_history):
@@ -459,6 +572,33 @@ with tab_tools:  # 支撑工具·审计与修复队列
         c2.metric("超时未关闭", s["overdue"], delta_color="inverse")
         c3.metric("SLA（小时）", s["sla_hours"])
         c4.metric("平均关闭时长（h）", s["avg_close_hours"] if s["avg_close_hours"] is not None else "—")
+        # 角色路由（M2-2 登录实装：签核/批量操作按权限显示，operator 只见只读视图）
+        if _has_perm("queue:process"):
+            st.markdown("**队列操作（auditor/admin 权限）**")
+            _qa1, _qa2 = st.columns(2)
+            with _qa1:
+                _qa_sel = st.selectbox("选择队列单", [f"#{q[0]} {q[1]}" for q in filtered
+                                        if q[3] in ("pending", "assigned", "processing")],
+                                  key="qa_sel") if any(q[3] in ("pending","assigned","processing") for q in filtered) else None
+            with _qa2:
+                _qa_action = st.selectbox("操作", ["assign", "start", "close", "dismiss"], key="qa_action")
+            # 结论输入在按钮之前（Streamlit 控件顺序：按钮之后的输入当次点击取不到值）
+            _qa_conclusion = st.text_input("结论/理由（close/dismiss 必填）", key="qa_conc",
+                                           disabled=_qa_action not in ("close", "dismiss")) if _qa_sel else ""
+            if _qa_sel and st.button("执行操作", key="qa_exec"):
+                _qa_id = int(_qa_sel.split(" ")[0][1:])
+                _qa_fn = {"assign": queue_workflow.assign, "start": queue_workflow.start_processing,
+                          "close": queue_workflow.close, "dismiss": queue_workflow.dismiss}[_qa_action]
+                _qa_r = (_qa_fn(_qa_id, AUTH["username"], _qa_conclusion)
+                        if _qa_action in ("close", "dismiss")
+                        else _qa_fn(_qa_id, AUTH["username"]))
+                if _qa_r.get("ok"):
+                    st.success(f"操作成功：{_qa_r.get('from')} → {_qa_r.get('to')}（操作人 {AUTH['username']}）")
+                    st.rerun()
+                else:
+                    st.error(_qa_r.get("error", "操作失败"))
+        else:
+            st.info("当前角色（经办人）为只读视图；队列签核/批量操作需 auditor/admin 角色登录。")
         st.caption("状态机：pending → assigned → processing → closed（dismissed 可重新激活）；"
                    "关闭/挂起必填结论，超时单标 overdue。批量与签核需登录（auditor/admin）。")
     else:
