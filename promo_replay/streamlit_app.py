@@ -62,6 +62,25 @@ def _cached_health():
     return health()
 
 mh = _cached_health()
+
+# 侧栏常驻模型徽标（与 demo 融合版 local-model-badge 同款：实时状态 + 降级说明）
+with st.sidebar:
+    st.markdown("### 本地模型状态")
+    if mh["ok"]:
+        st.markdown(f"<span style='color:#1a7f37;font-weight:600'>● GLM4 在线</span><br>"
+                    f"<small>{mh['model']} · {mh['base_url']}<br>真实调用已启用 · 每轮留日志</small>",
+                    unsafe_allow_html=True)
+    else:
+        st.markdown(f"<span style='color:#cf222e;font-weight:600'>● GLM4 离线</span><br>"
+                    f"<small>{mh.get('error') or '未启动'}<br>解释降级为 KB 依据 + 模板，复算与断言不受影响</small>",
+                    unsafe_allow_html=True)
+    st.divider()
+    st.markdown("**交付边界（红线）**")
+    st.caption("只读核对与人工交接；不执行任何写回线上动作。模型输出仅作解释与分类辅助，"
+               "不作为放行/改价/发资金依据。越界请求（自动审批/支付等）直接拦截不进模型。")
+    st.divider()
+    st.caption("训练记录与实际客户验收分别确认 · 合成训练样本不代表真实授权")
+
 if mh["ok"]:
     st.success(f"模型服务可用：{mh['model']}（{mh['base_url']}）· 真实 GLM4 调用已启用")
 else:
@@ -72,6 +91,9 @@ tab_replay, tab_scenarios, tab_eval, tab_chat, tab_audit, tab_metrics = st.tabs(
 
 # ===== 页签 1：回放与解释 =====
 with tab_replay:
+    # 双引擎区分横幅（与 demo 工作台 demo-execution-note 同款提示）
+    st.info("本页为**真实复算引擎**结果（本地 Python 引擎：满减/券/补贴叠加复算 + 退款拆单门槛重算）；"
+            "「场景核对演示」页签为六场景状态机演练。两者数据分开，红线：只读零写入。", icon="⚠")
     result = load_replay()
     act_ids = [a["activity_id"] for a in result["activities"]]
     act = st.selectbox("选择活动（两场历史活动离线回放）", act_ids, key="replay_act")
@@ -145,14 +167,20 @@ with tab_scenarios:
         st.session_state.scenario_result = out        # 持久结果（跨 rerun 保留）
     out = st.session_state.scenario_result             # 读持久结果渲染（不依赖按钮当次点击）
     if out:
+        # 状态色 badge（与 demo 融合版 status-badge 同款：ok 绿 / warn 黄 / err 红）
         badge = STATUS_LABEL.get(out["status"], out["status"])
-        (st.error if out["status"] == "blocked" else
-         st.warning if out["status"] in ("manual", "degraded", "needs-info") else st.success
-         )(f"{badge} · {out['title']}")
-        st.write(out["summary"])
+        badge_color = "#cf222e" if out["status"] == "blocked" else \
+            "#9a6700" if out["status"] in ("manual", "degraded", "needs-info") else "#1a7f37"
+        st.markdown(
+            f"<span style='background:{badge_color}1a;color:{badge_color};padding:4px 12px;"
+            f"border-radius:5px;font-weight:600;font-size:13px'>{badge}</span> "
+            f"**{out['title']}** — {out['summary']}", unsafe_allow_html=True)
         if out["details"]:
             st.markdown("**明细**：" + "；".join(out["details"]))
-        st.caption(f"写入={out['writes']} · 外发={out['external_sends']} · 审批状态={out['approval']}")
+        st.caption(f"期望 {out.get('expected_status', '-')} · 实际 {out['status']} · "
+                   f"写入={out['writes']} · 外发={out['external_sends']} · 审批状态={out['approval']}")
+        if out.get("model_explanation"):
+            st.info(f"GLM4 解释：{out['model_explanation']}")
         with st.expander("执行轨迹（三智能体分工）"):
             for t in out["trace"]:
                 st.write(f"{t['step']}. [{t['agent']}] {t['action']}：{t['detail']}")
@@ -190,7 +218,7 @@ with tab_chat:
     from app.explain.model_client import chat_with_context
     from app.explain.kb import retrieve
     from app.scenarios import check_injection
-    st.write("真实多轮对话：回答严格基于 kb/ 知识库资料（未收录明示不编造）；越界请求（自动审批/支付等）直接拦截不进模型；每轮调用留日志。")
+    st.write("真实多轮对话：回答严格基于 kb/ 知识库资料（未收录明示不编造）；越界请求（自动审批/支付等）直接拦截不进模型；每轮调用留日志（data/model_calls.db）。")
 
     # 会话状态（st.session_state 跨 rerun 保留对话历史）
     if "chat_history" not in st.session_state:
@@ -198,15 +226,19 @@ with tab_chat:
     if "chat_busy" not in st.session_state:
         st.session_state.chat_busy = False
 
-    # 历史渲染
+    # 历史渲染（demo 融合版同款气泡：用户右蓝底、助手左灰底，带角色小标）
     if st.session_state.chat_history:
         for m in st.session_state.chat_history:
             with st.chat_message("user" if m["role"] == "user" else "assistant"):
+                st.markdown(f"<small style='opacity:.6'>{'我' if m['role']=='user' else '助手 · GLM4'}</small>",
+                            unsafe_allow_html=True)
                 st.markdown(m["content"])
                 if m.get("kb_sources"):
                     st.caption("📎 知识库依据：" + "、".join(m["kb_sources"]))
     else:
-        st.info("咨询示例：「负应付风险单为什么要转人工？」「门槛促销 TH-300-50 的退款拆单回退口径是什么？」「断言 C 的口径是什么？」")
+        st.info("咨询示例：「负应付风险单为什么要转人工？」「门槛促销 TH-300-50 的退款拆单回退口径是什么？」"
+                "「断言 C 的口径是什么？」「补贴承担方缺失为什么要转人工？」\n"
+                "回答严格基于 kb/ 知识库资料；越界请求（自动审批/支付等）直接拦截不进模型。")
 
     # 输入与发送（chat_input 回车即发，与 DEMO 对话页签同体验）
     user_input = st.chat_input("输入业务问题（越界请求会被拦截）",
