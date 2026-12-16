@@ -1,20 +1,13 @@
 {
-  "pipeline": {
-    "projectId": "ecommerce-marketing",
-    "attemptId": "9ac20534-dc13-464f-81c3-16f98d347817",
-    "requirements": [],
-    "solution": null,
-    "build": null,
-    "note": "本次方案的实现约定；现有Demo仍需逐项验证覆盖，绑定不代表功能或验收已经完成。"
-  },
   "projectId": "ecommerce-marketing",
-  "attemptId": "9ac20534-dc13-464f-81c3-16f98d347817",
-  "modules": [
-    {
-      "id": "ecommerce-marketing",
-      "title": "促销规则与活动复盘",
-      "company": "星澜电商"
-    }
-  ],
-  "trainingHref": "/group-training?project=ecommerce-marketing&attemptId=9ac20534-dc13-464f-81c3-16f98d347817"
+  "title": "促销规则与活动复盘",
+  "company": "星澜电商",
+  "engine": "real",
+  "note": "真实引擎工作空间（v2.0）：本地 Python 复算引擎 + GLM4 真实模型调用 + KB 知识库依据。已去除平台 DEMO 合成演示（runtime.js 八组合成产品与 SCENE-DEMO 样本），仅保留真实引擎两页签（本地引擎/智能体对话）。",
+  "endpoints": {
+    "health": "/api/local/health",
+    "replay": "/api/local/replay",
+    "scenario": "/api/local/scenario",
+    "chat": "/api/local/chat"
+  }
 }

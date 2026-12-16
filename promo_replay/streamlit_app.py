@@ -90,23 +90,28 @@ def _login_page() -> None:
                 st.error(r["error"] + "（连续失败会留审计记录）")
 
 
-def _require_login() -> dict:
+def _require_login() -> dict | None:
     """登录门禁：未登录显示登录页并终止；已登录校验 token 有效性（过期则清状态重登）。
 
-    出参：auth 状态 dict（含 username/role/role_label/permissions）。
+    出参：auth 状态 dict（含 username/role/role_label/permissions）；未登录时返回 None（调用方须检查）。
+    失败行为：st.stop() 在 Streamlit 某些执行路径下不真正终止脚本，故此处显式 return None + 调用方检查。
     """
-    if "auth" not in st.session_state:
-        _login_page()                               # 未登录：显示登录页（内部 st.stop）
-    a = st.session_state.auth
-    v = auth.verify_token(a["token"])                # token 有效性（过期/篡改则重登）
+    a = st.session_state.get("auth")                # 安全访问（键不存在返回 None 而非 KeyError）
+    if a is None:
+        _login_page()                             # 未登录：显示登录页
+        return None                               # 显式终止（st.stop() 不可靠）
+    v = auth.verify_token(a["token"])             # token 有效性（过期/篡改则重登）
     if not v["ok"]:
-        del st.session_state.auth
+        del st.session_state.auth                  # 清无效状态
         st.warning(f"登录已失效：{v['error']}，请重新登录")
-        _login_page()                               # 重显登录页（内部 st.stop）
-    return a
+        _login_page()                             # 重显登录页
+        return None                               # 显式终止
+    return a                                      # 已登录且 token 有效
 
 
-AUTH = _require_login()                            # 全局认证状态（后续页签按角色路由）
+AUTH = _require_login()                          # 全局认证状态（后续页签按角色路由）
+if AUTH is None:                                 # 未登录：终止后续代码（st.stop 不可靠，显式检查）
+    st.stop()
 
 
 def _has_perm(perm: str) -> bool:
