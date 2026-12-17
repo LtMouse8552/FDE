@@ -19,6 +19,9 @@ promo_replay/data/model_calls.db
 # 内部状态（.atomcode/.workbuddy 为工具内部状态，不入库；旧 docs-git-backup 已移出项目外备份）
 .atomcode/
 .workbuddy/
+.env.local
+*.env.local
+promo_replay/.streamlit/secrets.toml
 
 # docs 业务发现材料未脱敏，按红线不外推；白名单中的脱敏工程产物入库。
 # 注意：不能用 docs/**（父目录被忽略后 git 不再下探，否定规则全部失效），须逐目录忽略、只放开文件。

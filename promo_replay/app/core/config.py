@@ -32,6 +32,25 @@ def _load_env_local() -> None:
                 os.environ[key] = value
 
 
+def _load_secrets() -> None:
+    """从 Streamlit Secrets 加载密钥到环境变量（方案 A：云端部署密钥方案）。
+
+    设计：Streamlit Cloud 的 Secrets（.streamlit/secrets.toml 或云端控制台配置）
+    注入为 st.secrets，但本模块读的是环境变量——此处做桥接：st.secrets 的键值
+    写入 os.environ（仅当环境变量不存在时，外部注入优先）。
+    红线：st 导入失败（非 Streamlit 环境，如 pytest/CLI）静默跳过，不影响本地路径。
+    """
+    try:
+        import streamlit as st               # 延迟导入：非 Streamlit 环境无此模块
+        if not hasattr(st, "secrets"):
+            return                          # 旧版 Streamlit 无 secrets 属性
+        for key in st.secrets:               # 遍历 Secrets 键（toml 顶层键）
+            if key not in os.environ:        # 外部注入/.env.local 优先，不覆盖
+                os.environ[key] = str(st.secrets[key])
+    except Exception:                       # 导入失败/读取异常：静默跳过（本地路径不受影响）
+        pass
+
+
 def load_config(root: str | None = None) -> dict:
     """加载并缓存 config.yaml。
 
@@ -40,7 +59,8 @@ def load_config(root: str | None = None) -> dict:
     失败行为：配置文件缺失时抛 FileNotFoundError，立即失败不静默。
     """
     global _CONFIG                                   # 声明使用模块级缓存
-    _load_env_local()                               # 先加载本地密钥（JWT_SECRET 等）
+    _load_env_local()                               # 先加载本地密钥（.env.local，JWT_SECRET 等）
+    _load_secrets()                                 # 再桥接 Streamlit Secrets（方案 A：云端密钥回退）
     if _CONFIG is not None:                          # 已加载则直接命中缓存
         return _CONFIG
     base = Path(root) if root else Path(__file__).resolve().parents[2]  # 项目根 = core/ 上两级
