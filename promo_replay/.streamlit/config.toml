@@ -1,0 +1,19 @@
+# Streamlit 主题配置（B2 前端优化：统一品牌色与组件样式）
+# 色板与 demo 融合版 style.css 同源：主色 #287968（青绿）、背景 #f4f7f5、侧栏白底
+
+[theme]
+base = "light"
+primaryColor = "#287968"          # 主色：按钮/链接/选中态（青绿，与业务系统品牌一致）
+backgroundColor = "#f7faf8"        # 主背景：极浅青绿灰（比纯白柔和，降低长时间阅读疲劳）
+secondaryBackgroundColor = "#ffffff"  # 侧栏/卡片背景：纯白（与主背景形成层次）
+textColor = "#233b38"               # 正文：深青灰（比纯黑柔和）
+font = "sans serif"
+
+[server]
+# 本地开发默认配置（端口/地址由命令行参数覆盖，此处仅文档化默认值）
+port = 8501
+address = "localhost"
+
+[browser]
+# 本地开发不自动收集 usage stats（隐私）
+gatherUsageStats = false

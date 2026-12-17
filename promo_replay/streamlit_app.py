@@ -43,51 +43,66 @@ def _require_secret() -> bool:
 def _login_page() -> None:
     """登录页：用户名+密码 → JWT 签发（8 小时有效）；首次使用引导初始化管理员。
 
+    B2 视觉优化：居中卡片布局（columns 包裹 + 留白）、品牌色头部、表单紧凑化。
     红线：密码只存 PBKDF2 哈希（auth 模块保证）；登录成败留审计（login_logs）；
           不泄露用户存在性（统一提示"用户名或密码错误"）。
     """
     _require_secret()
-    st.markdown("## 🔐 登录 · 促销规则与活动复盘")
-    st.caption("真实认证系统：JWT 令牌（8 小时有效）· 三级角色（经办人/审核人/管理员）· 登录留审计")
-    # 首次初始化引导（用户表为空时显示）
-    try:
-        auth.init_auth_db()
-        existing = auth.list_users()
-    except Exception as e:
-        st.error(f"认证库初始化失败：{e}")
-        st.stop()
-    if not existing:
-        st.info("👋 首次使用：请初始化管理员账号（仅用户表为空时生效，之后此入口消失）")
-        with st.form("bootstrap_form"):
-            bu = st.text_input("管理员用户名", key="bs_u")
-            bp = st.text_input("管理员密码（至少 8 字符）", type="password", key="bs_p")
-            bp2 = st.text_input("确认密码", type="password", key="bs_p2")
-            if st.form_submit_button("初始化管理员", type="primary"):
-                if len(bp) < 8:
-                    st.error("密码至少 8 字符")
-                elif bp != bp2:
-                    st.error("两次密码不一致")
-                else:
-                    r = auth.bootstrap_admin(bu.strip(), bp)
-                    if r["ok"]:
-                        st.success(f"管理员 {r['username']} 创建成功，请 below 登录")
-                        st.rerun()
+    # 居中布局：左右留白列包裹表单（窄屏自动退化为全宽）
+    _, col, _ = st.columns([1, 2, 1])
+    with col:
+        st.markdown("""
+        <div style="text-align:center;padding:2.5rem 0 1.5rem">
+          <div style="display:inline-block;background:#287968;color:#fff;border-radius:14px;
+                      width:56px;height:56px;line-height:56px;font-size:26px;font-weight:700">促</div>
+          <h2 style="margin:1rem 0 .3rem;color:#233b38">促销规则与活动复盘 · 业务核对助手</h2>
+          <p style="color:#71837e;font-size:13px;margin:0">星澜电商 · 只读核对与人工交接 · 真实认证系统</p>
+        </div>""", unsafe_allow_html=True)
+        # 首次初始化引导（用户表为空时显示）
+        try:
+            auth.init_auth_db()
+            existing = auth.list_users()
+        except Exception as e:
+            st.error(f"认证库初始化失败：{e}")
+            st.stop()
+        if not existing:
+            st.info("👋 首次使用：请初始化管理员账号（仅用户表为空时生效，之后此入口消失）")
+            with st.form("bootstrap_form"):
+                bu = st.text_input("管理员用户名", key="bs_u")
+                bp = st.text_input("管理员密码（至少 8 字符）", type="password", key="bs_p")
+                bp2 = st.text_input("确认密码", type="password", key="bs_p2")
+                if st.form_submit_button("初始化管理员", type="primary", width='stretch'):
+                    if len(bp) < 8:
+                        st.error("密码至少 8 字符")
+                    elif bp != bp2:
+                        st.error("两次密码不一致")
                     else:
-                        st.error(r["error"])
-        st.stop()
-    # 登录表单
-    with st.form("login_form"):
-        username = st.text_input("用户名", key="lg_u")
-        password = st.text_input("密码", type="password", key="lg_p")
-        if st.form_submit_button("登录", type="primary"):
-            r = auth.authenticate(username.strip(), password)
-            if r["ok"]:
-                st.session_state.auth = {"token": r["token"], "username": r["username"],
-                                        "role": r["role"], "role_label": r["role_label"],
-                                        "permissions": r["permissions"]}
-                st.rerun()
-            else:
-                st.error(r["error"] + "（连续失败会留审计记录）")
+                        r = auth.bootstrap_admin(bu.strip(), bp)
+                        if r["ok"]:
+                            st.success(f"管理员 {r['username']} 创建成功，请在下方登录")
+                            st.rerun()
+                        else:
+                            st.error(r["error"])
+            st.stop()
+        # 登录表单（卡片化：浅底圆角包裹）
+        st.markdown("""
+        <div style="background:#fff;border:1px solid #e0e9e4;border-radius:12px;
+                    padding:1.5rem;margin-top:.5rem">""", unsafe_allow_html=True)
+        with st.form("login_form"):
+            username = st.text_input("用户名", key="lg_u", placeholder="请输入用户名")
+            password = st.text_input("密码", type="password", key="lg_p", placeholder="请输入密码")
+            if st.form_submit_button("登 录", type="primary", width='stretch'):
+                r = auth.authenticate(username.strip(), password)
+                if r["ok"]:
+                    st.session_state.auth = {"token": r["token"], "username": r["username"],
+                                            "role": r["role"], "role_label": r["role_label"],
+                                            "permissions": r["permissions"]}
+                    st.rerun()
+                else:
+                    st.error(r["error"] + "（连续失败会留审计记录）")
+        st.markdown("</div>", unsafe_allow_html=True)
+        st.caption("JWT 令牌 8 小时有效 · 三级角色（经办人/审核人/管理员）· 登录留审计 · "
+                  "默认账号 admin/admin123（演示密码，生产应改强密码）")
 
 
 def _require_login() -> dict | None:
@@ -148,15 +163,29 @@ def load_audit():
     return audit, queue
 
 
-st.title("促销规则与活动复盘 · 业务核对助手")
-st.caption("星澜电商 · 只读核对与人工交接 · 合成训练样本，不代表真实授权或客户验收")
-
-# 模型服务状态条（缓存：避免每次交互都探测 Ollama，GLM4 响应慢时拖慢页面）
+# 模型服务状态（缓存：避免每次交互都探测 Ollama，GLM4 响应慢时拖慢页面）
 @st.cache_data(ttl=60, show_spinner=False)
 def _cached_health():
     return health()
 
 mh = _cached_health()
+
+# B2 视觉优化：品牌头部（徽标 + 标题 + 状态徽章一行式，替代裸 title/caption）
+_mh_badge = ("<span style='background:#e6f4ea;color:#1a7f37;padding:4px 12px;border-radius:14px;"
+             "font-size:12px;font-weight:600'>● GLM4 在线</span>") if mh["ok"] else \
+             ("<span style='background:#fdecea;color:#cf222e;padding:4px 12px;border-radius:14px;"
+             "font-size:12px;font-weight:600'>● GLM4 离线（降级 KB+模板）</span>")
+st.markdown(f"""
+<div style="display:flex;align-items:center;gap:14px;padding:1rem 0 .4rem;flex-wrap:wrap">
+  <div style="background:#287968;color:#fff;border-radius:11px;width:44px;height:44px;
+              line-height:44px;text-align:center;font-size:20px;font-weight:700">促</div>
+  <div style="flex:1;min-width:240px">
+    <h2 style="margin:0;color:#233b38;font-size:22px">促销规则与活动复盘 · 业务核对助手</h2>
+    <p style="margin:2px 0 0;color:#71837e;font-size:12px">星澜电商 · 只读核对与人工交接 ·
+       合成训练样本，不代表真实授权或客户验收</p>
+  </div>
+  <div>{_mh_badge}</div>
+</div>""", unsafe_allow_html=True)
 
 # 侧栏：当前用户 + 角色 + 登出（M2-2 登录系统实装：真实身份替代演示硬编码）
 with st.sidebar:
@@ -199,6 +228,29 @@ _wf_result = load_replay()
 _wf_carts = [c for a in _wf_result["activities"] for c in a.get("carts", [])]
 _wf_flagged = [c for c in _wf_carts if c.get("anomalies")]
 _wf_audit, _wf_queue = load_audit()
+
+# B2 视觉优化：四段工作流进度条（数据预载后渲染，明确递进关系 + 实时数据徽章）
+_wf_neg = sum(1 for c in _wf_carts if c.get("negative_flag"))
+_wf_manual = sum(1 for c in _wf_carts if c.get("manual_required"))
+_wf_open = sum(1 for q in _wf_queue if q[3] in ("pending", "assigned", "processing"))
+st.markdown(f"""
+<div style="display:flex;gap:10px;margin:.4rem 0 1rem;flex-wrap:wrap;font-size:12px">
+  <div style="flex:1;min-width:150px;background:#fff;border:1px solid #e0e9e4;border-left:3px solid #287968;
+              border-radius:8px;padding:10px 14px"><b style="color:#287968">① 发现问题</b><br>
+       <span style="color:#71837e">检出 {len(_wf_flagged)} 异常 / {_wf_neg} 负应付</span></div>
+  <div style="align-self:center;color:#aac2b2">→</div>
+  <div style="flex:1;min-width:150px;background:#fff;border:1px solid #e0e9e4;border-left:3px solid #52765f;
+              border-radius:8px;padding:10px 14px"><b style="color:#52765f">② 分析问题</b><br>
+       <span style="color:#71837e">矛盾点归纳 → 根因草稿</span></div>
+  <div style="align-self:center;color:#aac2b2">→</div>
+  <div style="flex:1;min-width:150px;background:#fff;border:1px solid #e0e9e4;border-left:3px solid #9a6700;
+              border-radius:8px;padding:10px 14px"><b style="color:#9a6700">③ 处理问题</b><br>
+       <span style="color:#71837e">队列待处理 {_wf_open} 条 / 转人工 {_wf_manual}</span></div>
+  <div style="align-self:center;color:#aac2b2">→</div>
+  <div style="flex:1;min-width:150px;background:#fff;border:1px solid #e0e9e4;border-left:3px solid #1a7f37;
+              border-radius:8px;padding:10px 14px"><b style="color:#1a7f37">④ 验证复盘</b><br>
+       <span style="color:#71837e">断言 A/B/C → 复盘草稿</span></div>
+</div>""", unsafe_allow_html=True)
 
 # ===== M1 四段工作流（问题驱动：发现→分析→处理→验证，每步带 GLM4 草稿生成） =====
 from app.explain.draft import generate_draft
@@ -291,7 +343,7 @@ with tab_wf3:
         import pandas as pd
         st.dataframe(pd.DataFrame([dict(zip(["id","业务编号","原因","状态","接手人","分配时间",
                                   "关闭时间","结论","入队时间"], r)) for r in _q_filtered]),
-                     use_container_width=True, hide_index=True)
+                     width='stretch', hide_index=True)
         # 选中一条生成处理建议草稿
         _q_opts = [f"#{q[0]} {q[1]}" for q in _q_filtered if q[3] in ("pending", "assigned", "processing")]
         if _q_opts:
@@ -466,7 +518,7 @@ with tab_tools:  # 支撑工具·评估断言
             rows = [{"场景": c["id"], "标签": c["label"], "预期": c["expected"],
                      "实际": c["actual"], "结果": "✅ 通过" if c["passed"] else "❌ 需修复"}
                     for c in ev["cases"]]
-            st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+            st.dataframe(pd.DataFrame(rows), width='stretch', hide_index=True)
         failed = [c["id"] for c in ev["cases"] if not c["passed"]]
         if failed:
             st.error(f"未通过用例：{', '.join(failed)}（检查场景状态机或越界拦截正则）")
@@ -555,7 +607,7 @@ with tab_tools:  # 支撑工具·审计与修复队列
     st.subheader(f"审计留痕（六要素，{len(audit)} 条）")
     if audit:
         st.dataframe([dict(zip(["id","业务编号","规则版本","触发原因","接手人","确认时间","结论"], r))
-                     for r in audit], use_container_width=True)
+                     for r in audit], width='stretch')
     else:
         st.info("暂无留痕（运行回放后异常单会自动留痕）")
     st.subheader(f"人工修复队列（f33 工作流，{len(queue)} 条）")
@@ -568,7 +620,7 @@ with tab_tools:  # 支撑工具·审计与修复队列
                                         key="queue_filter")
         filtered = [q for q in queue if status_filter == "全部" or q[3] == status_filter]
         st.dataframe([dict(zip(["id","业务编号","原因","状态","接手人","分配时间","关闭时间","结论","入队时间"], r))
-                     for r in filtered], use_container_width=True)
+                     for r in filtered], width='stretch')
         # 工作流统计（SLA 时限 + 状态分布）
         from app.core import queue_workflow
         s = queue_workflow.stats()
@@ -622,7 +674,7 @@ with tab_tools:  # 支撑工具·监控指标
         tdf = pd.DataFrame(trend)
         tdf = tdf[["run_at", "activities", "carts", "flagged", "negative_detected",
                    "assert_a", "assert_b", "assert_c", "duration_ms", "data_dir"]]
-        st.dataframe(tdf, use_container_width=True)
+        st.dataframe(tdf, width='stretch')
         last = trend[0]
         c1, c2, c3 = st.columns(3)
         c1.metric("最近运行", f"{last['carts']} 单 / {last['duration_ms']}ms")
