@@ -51,11 +51,30 @@ def _load_secrets() -> None:
         pass
 
 
+def _anchor_paths(cfg: dict, base: Path) -> dict:
+    """把配置里的相对路径锚定到项目根（base），修云端工作目录不一致问题。
+
+    根因：config.yaml 的 db_path/sample_dir/snapshots_dir 是相对路径（data/...），
+    本地工作目录恰好在 promo_replay/ 能解析；云端 Streamlit 工作目录是仓库根
+    （/mount/src/fde/），相对路径解析到错误位置 → FileNotFoundError。
+    方案：在 load_config 源头统一锚定——所有消费点（15+ 处）自动修复，无需逐处改；
+    绝对路径原样保留（外部指定时不受影响）；仅改副本不动 yaml 源文件。
+    """
+    anchored = {"app": dict(cfg.get("app", {})), "data": dict(cfg.get("data", {}))}
+    for section in ("app", "data"):
+        for key, val in list(anchored[section].items()):
+            if isinstance(val, str) and val and not Path(val).is_absolute():
+                anchored[section][key] = str(base / val)   # 相对路径 → 锚定到项目根
+    cfg = dict(cfg)
+    cfg.update(anchored)
+    return cfg
+
+
 def load_config(root: str | None = None) -> dict:
     """加载并缓存 config.yaml。
 
     入参：root——项目根目录（调试用），缺省按本文件位置自动定位。
-    出参：配置字典。
+    出参：配置字典（相对路径已锚定到项目根，云端/本地工作目录无关）。
     失败行为：配置文件缺失时抛 FileNotFoundError，立即失败不静默。
     """
     global _CONFIG                                   # 声明使用模块级缓存
@@ -68,5 +87,5 @@ def load_config(root: str | None = None) -> dict:
     if not cfg_path.exists():                        # 缺配置属系统边界校验，属致命错误
         raise FileNotFoundError(f"缺少配置文件: {cfg_path}")  # 立即失败，不降级
     with open(cfg_path, "r", encoding="utf-8") as f:  # 显式 UTF-8，规避 Windows 默认编码
-        _CONFIG = yaml.safe_load(f) or {}            # 解析 YAML，空文件回退为空字典
+        _CONFIG = _anchor_paths(yaml.safe_load(f) or {}, base)  # 解析 + 相对路径锚定（修云端路径）
     return _CONFIG                                   # 返回解析结果

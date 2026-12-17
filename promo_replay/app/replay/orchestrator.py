@@ -51,7 +51,7 @@ def load_rules(data_dir: str) -> dict:
 def run_replay(data_dir: str) -> dict:
     """对指定数据目录执行一次离线回放。
 
-    入参：data_dir——脱敏快照目录。
+    入参：data_dir——脱敏快照目录（load_config 已源头锚定相对路径，此处直接用）。
     出参：{"activities":[{"activity_id","carts":[...]}]}，每个 cart 含复算结果与异常清单。
     失败行为：数据/规则缺失异常上抛，由调用方转统一错误返回。
     """
