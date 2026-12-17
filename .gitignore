@@ -36,3 +36,5 @@ docs/docs/*
 !docs/练2-人天估算与单价表（星澜电商-已填）.csv
 !docs/项目一页纸（星澜电商-已填）.csv
 !docs/README.md
+.env.local
+*.env.local

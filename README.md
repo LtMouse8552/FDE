@@ -44,7 +44,9 @@ node --test demo.test.mjs
 ../promo_replay/.venv/Scripts/python verify_fusion.py
 
 # 备用入口：Streamlit 界面（端口 8501，含登录门禁）与 FastAPI（端口 8000）
-JWT_SECRET=<32位hex> .venv/Scripts/python -m streamlit run streamlit_app.py   # 登录系统需 JWT_SECRET
+# JWT secret 本地持久化：promo_replay/.env.local（gitignore 不入库），config.py 启动自动加载，
+# 重启服务无需手动注入、旧 token 不再失效。生成：python -c "import secrets;print('JWT_SECRET='+secrets.token_hex(32))" > .env.local
+.venv/Scripts/python -m streamlit run streamlit_app.py
 .venv/Scripts/python -m uvicorn app.main:app --port 8000
 
 # ⑧ M4 闭环验证（问题生命周期端到端 18 步：发现→分析→处理→验证+横切）
