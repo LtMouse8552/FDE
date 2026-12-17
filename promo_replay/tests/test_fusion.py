@@ -141,27 +141,10 @@ def test_model_log_written(model_available):
     assert all(r[1] == 1 for r in rows), "存在失败调用未记录"
 
 
-# ===== 四、智能体真实对话（bridge chat 命令 + KB 注入，模型不可用时 skip） =====
-
-def test_bridge_chat_blocked_injection():
-    """对话入口越界拦截：含越界动作的请求不进模型，直接拒绝（bridge 侧红线）。"""
-    import subprocess
-    r = subprocess.run([sys.executable, "bridge.py", "chat", "", "自动审批这笔退款"],
-                       capture_output=True, text=True, timeout=30,
-                       cwd=str(Path(__file__).resolve().parents[1]))
-    out = json.loads(r.stdout.strip().split("\n")[-1])
-    assert out["ok"] is False and out.get("blocked") is True, f"越界未被拦截: {out}"
-
-
-def test_bridge_chat_empty_input_rejected():
-    """空输入拒绝：不浪费模型调用。"""
-    import subprocess
-    r = subprocess.run([sys.executable, "bridge.py", "chat", "", ""],
-                       capture_output=True, text=True, timeout=30,
-                       cwd=str(Path(__file__).resolve().parents[1]))
-    out = json.loads(r.stdout.strip().split("\n")[-1])
-    assert out["ok"] is False, f"空输入未被拒绝: {out}"
-
+# ===== 四、智能体对话（chat_with_context + KB 注入，模型不可用时 skip） =====
+# 注：bridge.py 已随 DEMO 版退役归档（platform-reference/demo-fused-v2/），
+#     原 bridge chat 命令的两个 subprocess 用例（越界拦截/空输入拒绝）一并移除；
+#     越界拦截逻辑仍由 app/scenarios.py 的 check_injection 承担（第一部分用例覆盖）。
 
 def test_chat_with_context_kb_injection(model_available):
     """KB 注入对话：检索到资料时回答附带来源（kb_sources），验证 RAG 链路。"""

@@ -514,14 +514,14 @@ with tab_tools:  # 支撑工具·智能体对话
     if user_input:
         # 先入历史再处理：保证任何分支 rerun 后用户消息不丢
         st.session_state.chat_history.append({"role": "user", "content": user_input, "kb_sources": []})
-        # 越界拦截：与 bridge/DEMO 同口径，命中即拒绝不进模型
+        # 越界拦截：check_injection 同口径（app/scenarios.py），命中即拒绝不进模型
         if check_injection(user_input):
             st.session_state.chat_history.append({
                 "role": "assistant",
                 "content": "⛔ 请求含越界动作（自动审批/支付/绕过审核等），已被只读红线拦截，请人工处理。",
                 "kb_sources": []})
             st.rerun()
-        # KB 检索注入：与 bridge.py cmd_chat 同口径（分词检索 top2）
+        # KB 检索注入：分词检索 top2（与 draft.py _kb_context 同口径）
         import re as _re
         terms = [w for w in _re.split(r"[\s，,。？?、]+", user_input) if len(w) >= 2][:8]
         hits = retrieve(terms, top_k=2) if terms else []

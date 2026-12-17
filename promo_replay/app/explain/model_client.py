@@ -120,7 +120,7 @@ def health() -> dict:
                 "base_url": cfg["base_url"], "error": str(e)[:200]}
 
 
-# 场景解释统一提示词（bridge.py 与 narrator.py 共用，收敛于此避免重复）
+# 场景解释统一提示词（narrator 与 draft 共用，收敛于此避免重复）
 _SCENARIO_EXPLAIN_PROMPT = (
     "你是促销规则复盘助手。请用一到两句中文向业务人员解释本次核对结果，"
     "不要给出放行、改价或付款建议。\n"
